@@ -997,6 +997,14 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
         (tool === 'pen' || tool === 'highlighter' || tool === 'eraser'));
 
     if (shouldForcePan) {
+      if (
+        document.activeElement instanceof HTMLElement &&
+        (document.activeElement.tagName === 'TEXTAREA' ||
+          document.activeElement.tagName === 'INPUT')
+      ) {
+        document.activeElement.blur();
+      }
+      clearSelection();
       panDragRef.current = {
         pointerId: e.pointerId,
         lastX: screenPt.x,
@@ -1199,7 +1207,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     if (tool === 'note') {
       const id = addNote(worldPt.x - 120, worldPt.y - 40, '', 'sticky');
       setNewlyCreatedNoteId(id);
-      setTool('select');
+      setTool(window.innerWidth < 768 ? 'pan' : 'select');
       setSelectedItems([{ type: 'note', id }]);
       return;
     }
@@ -1207,7 +1215,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     if (tool === 'text') {
       const id = addNote(worldPt.x - 8, worldPt.y - 18, '', 'text');
       setNewlyCreatedNoteId(id);
-      setTool('select');
+      setTool(window.innerWidth < 768 ? 'pan' : 'select');
       setSelectedItems([{ type: 'note', id }]);
     }
   };

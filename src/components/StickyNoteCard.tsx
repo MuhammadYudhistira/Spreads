@@ -105,7 +105,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
           transform: `translate(${screenX}px, ${screenY}px) scale(${camera.zoom})`,
           transformOrigin: '0 0',
         }}
-        className={`group rounded-[6px] flex flex-col transition-all ${
+        className={`group rounded-[6px] flex flex-col transition-colors ${
           interactive ? 'pointer-events-auto' : 'pointer-events-none'
         } ${
           selected
@@ -129,6 +129,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
             onPointerDown={(e) => startDrag('move', e)}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
+            onPointerCancel={onPointerUp}
             className={`absolute -top-7 left-0 flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white/95 border border-stone-200 shadow-sm cursor-grab active:cursor-grabbing select-none transition-opacity ${
               showChrome ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
             }`}
@@ -207,6 +208,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
             onPointerDown={(e) => startDrag('resize', e)}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
+            onPointerCancel={onPointerUp}
             className={`absolute right-0 bottom-0 w-3.5 h-3.5 cursor-nwse-resize flex items-end justify-end p-0.5 transition-opacity ${
               showChrome ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
             }`}
@@ -252,6 +254,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
         onPointerDown={(e) => startDrag('move', e)}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
         className="flex items-center justify-between px-2.5 py-1.5 bg-stone-900/[0.04] border-b border-stone-900/[0.06] cursor-grab active:cursor-grabbing select-none"
       >
         <div className="flex items-center gap-1">
@@ -302,6 +305,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
           onPointerDown={(e) => startDrag('resize', e)}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
           className="absolute right-0 bottom-0 w-4 h-4 cursor-nwse-resize flex items-end justify-end p-0.5"
         >
           <span className="w-2 h-2 border-r-2 border-b-2 border-stone-400/70 rounded-br-[2px]" />

@@ -118,6 +118,12 @@ interface BoardState {
     viewportWidth: number,
     viewportHeight: number
   ) => void;
+  focusPage: (
+    page: Pick<PdfPageNode, 'x' | 'y' | 'width' | 'height' | 'chapterId'>,
+    viewportWidth: number,
+    viewportHeight: number,
+    includeMargin?: boolean
+  ) => void;
   fitAllContent: (viewportWidth: number, viewportHeight: number) => void;
 
   // Tools
@@ -752,6 +758,50 @@ export const useBoardStore = create<BoardState>((set, get) => {
 
       // Anchor to the top of the chapter so Page 1 & the chapter title are immediately in view
       const camY = topClearance - chapter.y * zoom;
+
+      setCamera({
+        x: camX,
+        y: camY,
+        zoom,
+      });
+    },
+
+    focusPage: (page, viewportWidth, viewportHeight, includeMargin = false) => {
+      const { sidebarOpen, content, setCamera } = get();
+      const isMobile = viewportWidth < 768;
+      const sidebarW = sidebarOpen && !isMobile ? 264 : 0;
+      const topClearance = isMobile ? 64 : 112;
+      const bottomClearance = isMobile ? 116 : 64;
+      const sidePad = isMobile ? 14 : 36;
+
+      const availW = Math.max(220, viewportWidth - sidebarW - sidePad * 2);
+      const availH = Math.max(220, viewportHeight - topClearance - bottomClearance);
+
+      let targetW = page.width;
+      if (includeMargin) {
+        const parentChapter = page.chapterId
+          ? content.chapters.find((c) => c.id === page.chapterId)
+          : undefined;
+        // Include side margin next to the page (up to chapter's right edge or +360px)
+        const marginExtra = parentChapter
+          ? clamp(parentChapter.x + parentChapter.width - (page.x + page.width) - 20, 220, 420)
+          : 340;
+        targetW = page.width + marginExtra;
+      }
+
+      const zoom = clamp(
+        Math.min(availW / Math.max(targetW, 1), availH / Math.max(page.height, 1)),
+        0.22,
+        1.4
+      );
+
+      const scaledW = targetW * zoom;
+      const scaledH = page.height * zoom;
+
+      const camX =
+        sidebarW + sidePad + (availW - scaledW) / 2 - page.x * zoom;
+      const camY =
+        topClearance + Math.max(0, (availH - scaledH) / 2) - page.y * zoom;
 
       setCamera({
         x: camX,
