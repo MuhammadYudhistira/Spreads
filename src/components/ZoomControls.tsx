@@ -42,6 +42,7 @@ const SHORTCUT_GROUPS = [
 
 export const ZoomControls: React.FC<ZoomControlsProps> = ({ viewport }) => {
   const camera = useBoardStore((s) => s.camera);
+  const view = useBoardStore((s) => s.view);
   const zoomAt = useBoardStore((s) => s.zoomAt);
   const setCamera = useBoardStore((s) => s.setCamera);
   const fitAllContent = useBoardStore((s) => s.fitAllContent);
@@ -71,7 +72,11 @@ export const ZoomControls: React.FC<ZoomControlsProps> = ({ viewport }) => {
   const percent = Math.round(camera.zoom * 100);
 
   return (
-    <div className="fixed bottom-3 right-3 z-30 flex flex-col items-end gap-2">
+    <div
+      className={`fixed top-3 right-3 md:top-auto md:bottom-3 md:right-3 z-30 flex-col items-end gap-2 ${
+        view === 'shared' ? 'hidden md:flex' : 'flex'
+      }`}
+    >
       {/* Shortcuts Popover */}
       {showShortcuts && (
         <div className="w-[300px] rounded-[8px] bg-white border border-[#d8e0da] shadow-[0_8px_24px_rgba(25,40,33,0.10)] p-4 text-[#192821]">
@@ -121,22 +126,22 @@ export const ZoomControls: React.FC<ZoomControlsProps> = ({ viewport }) => {
       )}
 
       {/* Precision Status & Zoom Strip */}
-      <div className="flex items-center gap-0.5 px-1 py-1 rounded-[8px] bg-white border border-[#d8e0da] shadow-[0_2px_8px_rgba(25,40,33,0.06)]">
+      <div className="flex items-center gap-0.5 px-1 py-1 rounded-[8px] bg-white/95 backdrop-blur-md border border-[#d8e0da] shadow-[0_2px_8px_rgba(25,40,33,0.06)]">
         <button
           type="button"
           title="Keyboard shortcuts (?)"
           onClick={() => setShowShortcuts((v) => !v)}
-          className={`flex items-center gap-1.5 px-2.5 h-7 rounded-[5px] text-xs font-medium transition-colors cursor-pointer ${
+          className={`hidden md:flex items-center gap-1.5 px-2.5 h-7 rounded-[5px] text-xs font-medium transition-colors cursor-pointer ${
             showShortcuts
               ? 'bg-[#192821] text-white'
               : 'text-[#3f5248] hover:bg-[#f3f4f0] hover:text-[#192821]'
           }`}
         >
           <Keyboard className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">Shortcuts</span>
+          <span className="hidden lg:inline">Shortcuts</span>
         </button>
 
-        <div className="w-px h-4 bg-[#e7ece8] mx-0.5" />
+        <div className="hidden md:block w-px h-4 bg-[#e7ece8] mx-0.5" />
 
         <button
           type="button"

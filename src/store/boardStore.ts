@@ -295,7 +295,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
     future: [],
     toasts: [],
 
-    tool: 'pen',
+    tool: 'pan',
     selectedItems: [],
     penColor: PEN_COLORS[0],
     penSize: 1.8,

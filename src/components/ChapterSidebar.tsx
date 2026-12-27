@@ -221,11 +221,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
               type="button"
               title="Toggle clean chapter Review / Reader mode"
               onClick={() => {
-                const next = !reviewMode;
-                setReviewMode(next);
-                if (next && content.chapters.length > 0) {
-                  focusChapter(content.chapters[0], viewport.width, viewport.height);
-                }
+                setReviewMode(!reviewMode);
               }}
               className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-[6px] border text-[10.5px] font-medium transition-colors cursor-pointer ${
                 reviewMode

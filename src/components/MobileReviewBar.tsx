@@ -12,6 +12,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import { useBoardStore } from '../store/boardStore';
+import { screenToWorld } from '../utils/geometry';
 
 interface MobileReviewBarProps {
   viewport: { width: number; height: number };
@@ -20,6 +21,7 @@ interface MobileReviewBarProps {
 export const MobileReviewBar: React.FC<MobileReviewBarProps> = ({ viewport }) => {
   const view = useBoardStore((s) => s.view);
   const reviewMode = useBoardStore((s) => s.reviewMode);
+  const camera = useBoardStore((s) => s.camera);
   const content = useBoardStore((s) => s.content);
   const tool = useBoardStore((s) => s.tool);
   const canUndo = useBoardStore((s) => s.past.length > 0);
@@ -39,6 +41,31 @@ export const MobileReviewBar: React.FC<MobileReviewBarProps> = ({ viewport }) =>
       setChapterIdx(0);
     }
   }, [chapterIdx, chapters.length]);
+
+  const findNearestChapterIndex = () => {
+    if (chapters.length === 0) return 0;
+    const center = screenToWorld(viewport.width / 2, viewport.height / 2, camera);
+    const insideIdx = chapters.findIndex(
+      (ch) =>
+        center.x >= ch.x &&
+        center.x <= ch.x + ch.width &&
+        center.y >= ch.y &&
+        center.y <= ch.y + ch.height
+    );
+    if (insideIdx >= 0) return insideIdx;
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    chapters.forEach((ch, idx) => {
+      const cx = ch.x + ch.width / 2;
+      const cy = ch.y + ch.height / 2;
+      const distSq = (cx - center.x) ** 2 + (cy - center.y) ** 2;
+      if (distSq < bestDist) {
+        bestDist = distSq;
+        bestIdx = idx;
+      }
+    });
+    return bestIdx;
+  };
 
   const goToChapter = (nextIdx: number) => {
     if (chapters.length === 0) return;
@@ -127,8 +154,8 @@ export const MobileReviewBar: React.FC<MobileReviewBarProps> = ({ viewport }) =>
 
   // Mobile-only compact bottom thumb dock (<768px) for quick phone review & note-taking
   return (
-    <div className="md:hidden fixed bottom-3 left-3 z-30">
-      <div className="flex items-center gap-1 p-1 rounded-[10px] bg-white/95 backdrop-blur-md border border-[#d8e0da] shadow-[0_6px_20px_rgba(25,40,33,0.10)]">
+    <div className="md:hidden fixed bottom-4 left-1/2 -translate-x-1/2 z-30 max-w-[94vw]">
+      <div className="flex items-center gap-1 p-1 rounded-[12px] bg-white/95 backdrop-blur-md border border-[#d8e0da] shadow-[0_6px_20px_rgba(25,40,33,0.10)]">
         {[
           { id: 'pan' as const, icon: Hand, label: 'Pan' },
           { id: 'pen' as const, icon: PenTool, label: 'Pen' },
@@ -170,10 +197,10 @@ export const MobileReviewBar: React.FC<MobileReviewBarProps> = ({ viewport }) =>
           type="button"
           title="Enter Phone Review Mode"
           onClick={() => {
-            setReviewMode(true);
             if (chapters.length > 0) {
-              goToChapter(0);
+              setChapterIdx(findNearestChapterIndex());
             }
+            setReviewMode(true);
           }}
           className="flex items-center gap-1 px-2.5 h-9 rounded-[7px] bg-[#ebf3ee] text-[#2f5040] text-xs font-semibold cursor-pointer"
         >
