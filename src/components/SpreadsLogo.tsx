@@ -4,16 +4,23 @@ interface SpreadsLogoProps {
   /** Height of the icon mark in pixels */
   size?: number;
   showWordmark?: boolean;
+  /** Scales down slightly on narrow mobile screens */
+  responsive?: boolean;
   className?: string;
 }
 
 export const SpreadsLogo: React.FC<SpreadsLogoProps> = ({
   size = 26,
   showWordmark = true,
+  responsive = false,
   className = '',
 }) => {
   return (
-    <span className={`inline-flex items-center gap-2 select-none ${className}`}>
+    <span
+      className={`inline-flex items-center select-none ${
+        responsive ? 'gap-1.5 sm:gap-2' : 'gap-2'
+      } ${className}`}
+    >
       <svg
         width={size}
         height={size}
@@ -21,7 +28,9 @@ export const SpreadsLogo: React.FC<SpreadsLogoProps> = ({
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         aria-hidden="true"
-        className="shrink-0"
+        className={`shrink-0 ${
+          responsive ? 'w-[22px] h-[22px] sm:w-[26px] sm:h-[26px]' : ''
+        }`}
       >
         {/* Upper forest page-leaf (#3B624F) */}
         <path
@@ -37,8 +46,10 @@ export const SpreadsLogo: React.FC<SpreadsLogoProps> = ({
 
       {showWordmark && (
         <span
-          style={{ fontSize: Math.round(size * 0.82) }}
-          className="font-bold tracking-[-0.03em] text-[#192821] leading-none"
+          style={responsive ? undefined : { fontSize: Math.round(size * 0.82) }}
+          className={`font-bold tracking-[-0.03em] text-[#192821] leading-none ${
+            responsive ? 'text-[17px] sm:text-[21px]' : ''
+          }`}
         >
           Spreads
         </span>

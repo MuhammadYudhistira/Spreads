@@ -269,8 +269,7 @@ export const HomePage: React.FC<HomePageProps> = ({
             }}
             className="flex items-center pl-0.5 sm:pl-1 rounded-[8px] focus-visible:outline-2 focus-visible:outline-[#3b624f] cursor-pointer shrink-0"
           >
-            <SpreadsLogo size={22} className="sm:hidden" />
-            <SpreadsLogo size={26} className="hidden sm:inline-flex" />
+            <SpreadsLogo responsive />
           </button>
 
           {/* Center Command Search */}
@@ -322,7 +321,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               type="button"
               title="Open a PDF"
               onClick={() => quickPdfInputRef.current?.click()}
-              className="hidden min-[360px]:flex items-center justify-center sm:justify-start gap-1.5 w-8 sm:w-auto sm:px-3 h-8 sm:h-9 rounded-[9px] bg-[#ebf3ee] hover:bg-[#dcebe2] border border-[#c4dccd] text-[#2f5040] text-xs font-semibold transition-colors cursor-pointer"
+              className="hidden min-[400px]:flex items-center justify-center sm:justify-start gap-1.5 w-8 sm:w-auto sm:px-3 h-8 sm:h-9 rounded-[9px] bg-[#ebf3ee] hover:bg-[#dcebe2] border border-[#c4dccd] text-[#2f5040] text-xs font-semibold transition-colors cursor-pointer"
             >
               <FileUp className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">Open PDF</span>
