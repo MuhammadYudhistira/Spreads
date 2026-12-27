@@ -1,0 +1,72 @@
+# Spreads
+
+**Spreads** is a local-first infinite whiteboard built for studying textbooks, lecture slides, and PDFs spatially.
+
+Reading long PDFs in a linear vertical viewer makes it hard to see how chapters connect or find room to work through problems by hand. **Spreads** treats your screen like an open drafting desk: drop in a PDF, break it into titled chapter sheets with built-in handwriting margins beside every page, and annotate freely with a drawing tablet stylus, diagramming shapes, sticky notes, and arrows.
+
+Everything is stored locally in your browser (IndexedDB) with zero account setup required, offline support, and full `.spreads.json` backup/restore—architected cleanly behind a repository layer ready for future cloud sync (e.g., Supabase).
+
+---
+
+## Features
+
+### Home Studio & Live Desk Previews
+- **Featured Desk Spotlight:** Pick up right where you left off with a live miniature canvas preview of your most recent desk and its chapter index.
+- **Visual Desk Library:** Browse, search, filter (*All*, *With books*, *Blank & notes*), rename, back up, and delete study desks with auto-fitted miniature previews of chapters, PDF pages, strokes, shapes, and notes.
+- **Drop-to-Start:** Drag and drop any `.pdf` directly onto the Home Page to create a new desk named after the book and immediately split its chapters.
+
+### Smart PDF Breakdown & Chapter Sheets
+- **Automatic Bookmarks & Contents Scanning:** Extracts embedded PDF bookmarks automatically, or scans early pages for a **Contents / Table of Contents / Daftar Isi / 차례 / 목차** page.
+- **Multi-Language Contents OCR (`tesseract.js`):** Upload or paste (`Ctrl+V`) a screenshot of a Table of Contents—or run OCR directly on scanned PDF pages—with support for **Korean + English (`한국어`)**, **English**, **Japanese + English (`日本語`)**, **Chinese + English (`中文`)**, and **Indonesian + English**.
+- **Live PDF Page Offset & Layout Controls:** Adjust the offset between printed book page numbers and PDF pages (`- / +`), toggle sub-sections, choose pages per row, margin width, and stacked vs. side-by-side chapter flow.
+- **Viewport-Culled PDF Rendering:** Lazily renders only visible pages with an LRU resolution cache so large textbooks stay smooth and light on memory.
+
+### Drawing-Tablet Handwriting & Excalidraw-Style Diagramming
+- **Real-Time Pressure-Sensitive Ink:** Dedicated live-ink overlay canvas with a C¹ quadratic-spline nib-envelope engine for smooth, rounded, pressure-sensitive pen strokes (6 presets from `0.8` hairline to `6.5` heavy + continuous `0.5`–`10.0` slider), plus a **Pen only** mode so your stylus writes while mouse/touch pans.
+- **Multiply Highlighter & Stroke Eraser:** Translucent multiply-blend highlighter in 5 sizes and an eraser that cleanly removes strokes, shapes, lines, and arrows.
+- **Shapes, Floating Text & Sticky Notes:** Rectangles (`R`), Diamonds (`D`), Ellipses (`O`), Arrows (`A`), Straight Lines (`L`), Floating Text (`T`), and Sticky Notes (`N`) with stroke/fill/text color controls and `Shift` snapping.
+- **Select & Marquee Box-Select (`V`):** Click to move, resize via corner/endpoint handles, double-click shapes to add centered labels, or drag a marquee box to move, duplicate (`Ctrl+D`), or delete (`Delete`) multiple items together.
+
+---
+
+## Getting Started
+
+### Prerequisites
+- Node.js 18+
+
+### Run Locally
+```bash
+npm install
+npm run dev
+```
+
+### Build for Production
+```bash
+npm run build
+npm run preview
+```
+
+---
+
+## Keyboard Shortcuts
+
+| Key | Action |
+| :--- | :--- |
+| `V` | Select & marquee box-select |
+| `H` / Hold `Space` | Pan desk |
+| `R` / `D` / `O` | Rectangle / Diamond / Ellipse (`Shift` for equal sides) |
+| `A` / `L` | Arrow / Straight line (`Shift` for 45° snap) |
+| `P` / `M` / `E` | Pen / Highlighter / Eraser |
+| `T` / `N` | Floating text / Sticky note |
+| `Delete` / `Backspace` | Delete selected item(s) |
+| `Ctrl/Cmd + D` | Duplicate selected item(s) |
+| `Ctrl/Cmd + Z` / `Ctrl/Cmd + Y` | Undo / Redo |
+| `Ctrl/Cmd + 0` | Fit all content in view |
+| `?` | Toggle keyboard shortcuts sheet |
+
+---
+
+## Tech Stack & Architecture
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, Zustand, Lucide Icons
+- **PDF & OCR:** `pdfjs-dist` (local bundled worker), `tesseract.js` (in-browser WASM OCR)
+- **Persistence:** `Dexie.js` (IndexedDB) separating `boards`, `boardContents`, and `pdfBlobs` behind a `StorageRepository` interface (`src/storage/repository.ts`) designed for straightforward Supabase Postgres + Storage sync in v2.
