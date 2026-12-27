@@ -8,9 +8,11 @@ import {
   FileUp,
   Hand,
   Highlighter,
+  Lasso,
   Minus,
   MousePointer2,
   PenTool,
+  Plus,
   Redo2,
   Square,
   StickyNote,
@@ -39,7 +41,8 @@ const TOOL_ITEMS: Array<{
   icon: React.FC<{ className?: string }>;
   dividerAfter?: boolean;
 }> = [
-  { id: 'select', label: 'Select and edit', shortcut: 'V', icon: MousePointer2 },
+  { id: 'select', label: 'Select and box-select', shortcut: 'V', icon: MousePointer2 },
+  { id: 'lasso', label: 'Lasso select handwriting', shortcut: 'S', icon: Lasso },
   { id: 'pan', label: 'Pan desk', shortcut: 'H', icon: Hand, dividerAfter: true },
   { id: 'rect', label: 'Rectangle (Shift for square)', shortcut: 'R', icon: Square },
   { id: 'diamond', label: 'Diamond', shortcut: 'D', icon: Diamond },
@@ -106,6 +109,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onOpenPdfImport }) => {
   const updateNote = useBoardStore((s) => s.updateNote);
   const deleteSelectedItems = useBoardStore((s) => s.deleteSelectedItems);
   const duplicateSelectedItems = useBoardStore((s) => s.duplicateSelectedItems);
+  const recolorSelectedStrokes = useBoardStore((s) => s.recolorSelectedStrokes);
+  const scaleSelectedItems = useBoardStore((s) => s.scaleSelectedItems);
   const setPenColor = useBoardStore((s) => s.setPenColor);
   const setPenSize = useBoardStore((s) => s.setPenSize);
   const setHighlighterColor = useBoardStore((s) => s.setHighlighterColor);
@@ -133,6 +138,10 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onOpenPdfImport }) => {
       ? content.notes.find((n) => n.id === singleSel.id) ?? null
       : null;
   const hasSelection = selectedItems.length > 0;
+  const hasSelectedStrokes = selectedItems.some((i) => i.type === 'stroke');
+  const reviewMode = useBoardStore((s) => s.reviewMode);
+
+  if (reviewMode) return null;
 
   const isShapeTool =
     tool === 'rect' || tool === 'diamond' || tool === 'ellipse' || tool === 'line';
@@ -146,7 +155,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onOpenPdfImport }) => {
 
   return (
     <div
-      className={`fixed top-3 z-30 flex flex-col items-center gap-1.5 max-w-[96vw] transition-[left] duration-150 ${
+      className={`hidden md:flex fixed top-3 z-30 flex-col items-center gap-1.5 max-w-[96vw] transition-[left] duration-150 ${
         sidebarOpen
           ? 'left-1/2 md:left-[calc(50%+132px)] -translate-x-1/2'
           : 'left-1/2 -translate-x-1/2'
@@ -502,34 +511,78 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onOpenPdfImport }) => {
             </>
           )}
 
-          {/* Multi-Selection / Single Stroke Action Strip */}
+          {/* Multi-Selection / Stroke Recolor & Resize Action Strip */}
           {hasSelection && !selectedShape && !selectedArrow && !selectedNote && (
             <>
               <span className="text-[11px] font-semibold text-[#3b624f] shrink-0 tabular-nums">
                 {selectedItems.length === 1
-                  ? '1 stroke selected'
-                  : `${selectedItems.length} items selected`}
+                  ? '1 stroke'
+                  : `${selectedItems.length} selected`}
               </span>
-              <span className="text-[11px] text-[#83948b] hidden sm:inline shrink-0">
-                Drag inside box to move
-              </span>
+
+              {hasSelectedStrokes && (
+                <>
+                  <div className="w-px h-4 bg-[#e7ece8] shrink-0" />
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-[11px] font-medium text-[#576a60]">
+                      Ink
+                    </span>
+                    {PEN_COLORS.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        title="Recolor selected ink"
+                        onClick={() => recolorSelectedStrokes(c)}
+                        style={{ backgroundColor: c }}
+                        className="w-4 h-4 rounded-full hover:scale-110 transition-transform cursor-pointer"
+                      />
+                    ))}
+                  </div>
+                </>
+              )}
+
+              <div className="w-px h-4 bg-[#e7ece8] shrink-0" />
+              <div className="flex items-center gap-1 shrink-0">
+                <span className="text-[11px] font-medium text-[#576a60]">
+                  Size
+                </span>
+                <button
+                  type="button"
+                  title="Shrink selected (88%)"
+                  onClick={() => scaleSelectedItems(0.88)}
+                  className="w-6 h-6 rounded-[5px] border border-[#d8e0da] flex items-center justify-center text-[#192821] hover:bg-[#f3f4f0] cursor-pointer"
+                >
+                  <Minus className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  title="Enlarge selected (114%)"
+                  onClick={() => scaleSelectedItems(1.14)}
+                  className="w-6 h-6 rounded-[5px] border border-[#d8e0da] flex items-center justify-center text-[#192821] hover:bg-[#f3f4f0] cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+              </div>
+
               <div className="w-px h-4 bg-[#e7ece8] shrink-0" />
               <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
+                  title="Duplicate (Ctrl+D)"
                   onClick={duplicateSelectedItems}
                   className="flex items-center gap-1 px-2 py-0.5 rounded-[5px] text-[11px] font-medium text-[#192821] hover:bg-[#f3f4f0] cursor-pointer"
                 >
                   <Copy className="w-3.5 h-3.5" />
-                  Duplicate
+                  <span className="hidden sm:inline">Duplicate</span>
                 </button>
                 <button
                   type="button"
+                  title="Delete (Del)"
                   onClick={deleteSelectedItems}
                   className="flex items-center gap-1 px-2 py-0.5 rounded-[5px] text-[11px] font-medium text-rose-600 hover:bg-rose-50 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  Delete
+                  <span className="hidden sm:inline">Delete</span>
                 </button>
               </div>
             </>

@@ -524,6 +524,28 @@ export function drawMarqueeBox(
   ctx.restore();
 }
 
+export function drawLassoPolygon(
+  ctx: CanvasRenderingContext2D,
+  points: Point[],
+  zoom: number
+): void {
+  if (points.length < 2) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length; i++) {
+    ctx.lineTo(points[i].x, points[i].y);
+  }
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(59, 98, 79, 0.10)';
+  ctx.fill();
+  ctx.strokeStyle = '#3b624f';
+  ctx.lineWidth = 1.5 / zoom;
+  ctx.setLineDash([6 / zoom, 4 / zoom]);
+  ctx.stroke();
+  ctx.restore();
+}
+
 export function drawSelectionOverlay(
   ctx: CanvasRenderingContext2D,
   selectedItems: SelectionItem[],

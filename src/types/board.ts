@@ -1,5 +1,6 @@
 export type ToolType =
   | 'select'
+  | 'lasso'
   | 'pan'
   | 'pen'
   | 'highlighter'
@@ -133,6 +134,8 @@ export interface BoardMeta {
   camera: Camera;
   createdAt: number;
   updatedAt: number;
+  isPublic?: boolean;
+  shareToken?: string | null;
 }
 
 export interface BoardDocument extends BoardMeta {

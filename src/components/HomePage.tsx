@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
+  Cloud,
   Download,
   FileUp,
   Layers,
@@ -13,11 +14,13 @@ import {
   X,
 } from 'lucide-react';
 import { useBoardStore } from '../store/boardStore';
+import { useAuthStore } from '../store/authStore';
 import { prewarmPdfDocuments } from '../pdf/pdfService';
 import type { BoardDocument, BoardExportBundle } from '../types/board';
 import { BoardPreview } from './BoardPreview';
 import { StudioDialog } from './StudioDialog';
 import { SpreadsLogo } from './SpreadsLogo';
+import { AccountModal } from './AccountModal';
 
 interface HomePageProps {
   onOpenBoardWithPdfPrompt: (boardId: string, file?: File | null) => Promise<void>;
@@ -64,6 +67,20 @@ export const HomePage: React.FC<HomePageProps> = ({
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<LibraryFilter>('all');
   const [draggingPdf, setDraggingPdf] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+
+  const authUser = useAuthStore((s) => s.user);
+  const syncState = useAuthStore((s) => s.syncState);
+  const userAvatar =
+    (authUser?.user_metadata?.avatar_url as string | undefined) ||
+    (authUser?.user_metadata?.picture as string | undefined);
+  const userInitial = (
+    (authUser?.user_metadata?.full_name as string | undefined) ||
+    authUser?.email ||
+    'U'
+  )
+    .charAt(0)
+    .toUpperCase();
 
   // Create Desk Modal
   const [createOpen, setCreateOpen] = useState(false);
@@ -321,6 +338,57 @@ export const HomePage: React.FC<HomePageProps> = ({
               <Plus className="w-3.5 h-3.5" />
               <span>New desk</span>
             </button>
+
+            <div className="w-px h-5 bg-[#e7ece8] mx-0.5 hidden sm:block" />
+
+            {/* Google Account / Cloud Sync Trigger */}
+            {authUser ? (
+              <button
+                type="button"
+                title={
+                  syncState === 'syncing'
+                    ? 'Syncing with Supabase...'
+                    : syncState === 'offline'
+                      ? 'Offline (local changes saved)'
+                      : 'Cloud sync active'
+                }
+                onClick={() => setAccountOpen(true)}
+                className="relative flex items-center gap-1.5 pl-1 pr-2 h-9 rounded-[9px] hover:bg-[#f3f4f0] transition-colors cursor-pointer"
+              >
+                {userAvatar ? (
+                  <img
+                    src={userAvatar}
+                    alt="Account"
+                    referrerPolicy="no-referrer"
+                    className="w-7 h-7 rounded-full border border-[#d8e0da] object-cover"
+                  />
+                ) : (
+                  <span className="w-7 h-7 rounded-full bg-[#3b624f] text-white text-xs font-semibold flex items-center justify-center">
+                    {userInitial}
+                  </span>
+                )}
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    syncState === 'syncing'
+                      ? 'bg-[#7aaf91] animate-pulse'
+                      : syncState === 'offline'
+                        ? 'bg-amber-500'
+                        : syncState === 'error'
+                          ? 'bg-rose-500'
+                          : 'bg-[#3b624f]'
+                  }`}
+                />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAccountOpen(true)}
+                className="flex items-center gap-1.5 px-2.5 h-9 rounded-[9px] border border-[#d8e0da] bg-white hover:bg-[#f3f4f0] text-[#192821] text-xs font-medium transition-colors cursor-pointer"
+              >
+                <Cloud className="w-3.5 h-3.5 text-[#3b624f]" />
+                <span className="hidden sm:inline">Sign in</span>
+              </button>
+            )}
           </div>
         </header>
       </div>
@@ -952,6 +1020,8 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
         )}
       </StudioDialog>
+      {/* Account & Google OAuth Cloud Sync Modal */}
+      <AccountModal open={accountOpen} onClose={() => setAccountOpen(false)} />
     </div>
   );
 };

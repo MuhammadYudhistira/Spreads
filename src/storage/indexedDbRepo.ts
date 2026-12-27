@@ -141,6 +141,21 @@ export class IndexedDbRepository implements StorageRepository {
     });
   }
 
+  async upsertBoardDocument(doc: BoardDocument): Promise<void> {
+    const { content, ...meta } = doc;
+    await db.transaction('rw', db.boards, db.boardContents, async () => {
+      await db.boards.put(meta);
+      await db.boardContents.put({
+        boardId: doc.id,
+        content: {
+          ...structuredClone(EMPTY_BOARD_CONTENT),
+          ...content,
+          shapes: content.shapes ?? [],
+        },
+      });
+    });
+  }
+
   async deleteBoard(boardId: string): Promise<void> {
     await db.transaction(
       'rw',

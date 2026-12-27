@@ -25,7 +25,13 @@ Everything is stored locally in your browser (IndexedDB) with zero account setup
 - **Real-Time Pressure-Sensitive Ink:** Dedicated live-ink overlay canvas with a C¹ quadratic-spline nib-envelope engine for smooth, rounded, pressure-sensitive pen strokes (6 presets from `0.8` hairline to `6.5` heavy + continuous `0.5`–`10.0` slider), plus a **Pen only** mode so your stylus writes while mouse/touch pans.
 - **Multiply Highlighter & Stroke Eraser:** Translucent multiply-blend highlighter in 5 sizes and an eraser that cleanly removes strokes, shapes, lines, and arrows.
 - **Shapes, Floating Text & Sticky Notes:** Rectangles (`R`), Diamonds (`D`), Ellipses (`O`), Arrows (`A`), Straight Lines (`L`), Floating Text (`T`), and Sticky Notes (`N`) with stroke/fill/text color controls and `Shift` snapping.
-- **Select & Marquee Box-Select (`V`):** Click to move, resize via corner/endpoint handles, double-click shapes to add centered labels, or drag a marquee box to move, duplicate (`Ctrl+D`), or delete (`Delete`) multiple items together.
+- **Select, Lasso (`S`) & Marquee Box-Select (`V`):** Click to move, resize via corner/endpoint handles, double-click shapes to add centered labels, circle handwriting with the freeform **Lasso** to **recolor ink or scale (`−` / `+`)**, or drag a marquee box to move, duplicate (`Ctrl+D`), or delete (`Delete`) multiple items together.
+
+### Export, Phone Review Mode & Read-Only Sharing (v2.0)
+- **Export Annotated PDF & Chapter PNG (`pdf-lib`):** Export original PDF textbook pages with handwriting and highlights flattened cleanly on top (preserving crisp original PDF text), export full chapter study sheets with all side-margin notes as PDF, or download a high-resolution `.png`.
+- **Phone Review Mode & Mobile Dock:** Dedicated thumb-friendly bottom dock on mobile plus a distraction-free **Read / Review Mode** that locks out accidental scribbles and lets you step smoothly chapter-by-chapter (`Prev` / `Next`).
+- **Shareable Read-Only Links:** Publish any synced desk as a public `?share=<token>` link via Supabase so friends can explore your chapters, PDFs, and margin notes without signing in—and save an editable local copy in one click.
+- **Google OAuth & Live Realtime Sync (Supabase):** Local-first IndexedDB storage paired with background sync, live Realtime Phone ↔ Laptop updates, and on-demand PDF syncing.
 
 ---
 
@@ -46,6 +52,13 @@ npm run build
 npm run preview
 ```
 
+### Optional: Enable Google OAuth & Cloud Sync (Supabase)
+Spreads runs 100% locally in IndexedDB by default. To sync desks and PDFs across your laptop and phone:
+1. Create a free project at [supabase.com](https://supabase.com).
+2. Open the **SQL Editor** in Supabase and run [`supabase/schema.sql`](./supabase/schema.sql) (creates the RLS-protected `boards` table and private `pdfs` storage bucket).
+3. Go to **Authentication → Providers → Google**, enable it with your Google OAuth Client ID & Secret, and add your app URL (e.g. `http://localhost:5173`) under **Authentication → URL Configuration → Redirect URLs**.
+4. Copy `.env.example` to `.env` and fill in `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`, then restart `npm run dev`.
+
 ---
 
 ## Keyboard Shortcuts
@@ -53,6 +66,7 @@ npm run preview
 | Key | Action |
 | :--- | :--- |
 | `V` | Select & marquee box-select |
+| `S` | Freeform lasso select (recolor & scale ink) |
 | `H` / Hold `Space` | Pan desk |
 | `R` / `D` / `O` | Rectangle / Diamond / Ellipse (`Shift` for equal sides) |
 | `A` / `L` | Arrow / Straight line (`Shift` for 45° snap) |

@@ -1,28 +1,93 @@
 import React, { useEffect, useState } from 'react';
 import { FileUp } from 'lucide-react';
 import { useBoardStore } from './store/boardStore';
+import { useAuthStore } from './store/authStore';
+import { fetchSharedBoardByToken } from './storage/cloudSync';
+import { setActiveSharedOwnerId } from './pdf/pdfService';
 import { HomePage } from './components/HomePage';
 import { WhiteboardCanvas } from './components/WhiteboardCanvas';
 import { Toolbar } from './components/Toolbar';
 import { ChapterSidebar } from './components/ChapterSidebar';
 import { PdfImportModal } from './components/PdfImportModal';
+import { ExportModal } from './components/ExportModal';
+import { ShareModal } from './components/ShareModal';
+import { SharedDeskBanner } from './components/SharedDeskBanner';
+import { MobileReviewBar } from './components/MobileReviewBar';
 import { ZoomControls } from './components/ZoomControls';
 import { ToastBar } from './components/ToastBar';
 
 export const App: React.FC = () => {
   const init = useBoardStore((s) => s.init);
+  const reloadAfterCloudSync = useBoardStore((s) => s.reloadAfterCloudSync);
   const initialized = useBoardStore((s) => s.initialized);
   const view = useBoardStore((s) => s.view);
   const openBoard = useBoardStore((s) => s.openBoard);
+  const openSharedBoard = useBoardStore((s) => s.openSharedBoard);
+  const goHome = useBoardStore((s) => s.goHome);
+  const focusChapter = useBoardStore((s) => s.focusChapter);
+  const setSidebarOpen = useBoardStore((s) => s.setSidebarOpen);
+  const pushToast = useBoardStore((s) => s.pushToast);
+  const initAuth = useAuthStore((s) => s.initAuth);
 
   const [viewport, setViewport] = useState({ width: 1200, height: 800 });
   const [pdfModalOpen, setPdfModalOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
   const [droppedFile, setDroppedFile] = useState<File | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [loadingShared, setLoadingShared] = useState(false);
 
   useEffect(() => {
-    init();
-  }, [init]);
+    const shareToken = new URLSearchParams(window.location.search).get('share');
+    if (window.innerWidth < 768) {
+      setSidebarOpen(false);
+    }
+
+    void init().then(async () => {
+      void initAuth(() => reloadAfterCloudSync());
+
+      if (shareToken) {
+        setLoadingShared(true);
+        try {
+          const shared = await fetchSharedBoardByToken(shareToken);
+          if (shared) {
+            setActiveSharedOwnerId(shared.ownerId);
+            openSharedBoard(shared.doc, shared.ownerId);
+            if (shared.doc.content.chapters.length > 0) {
+              focusChapter(
+                shared.doc.content.chapters[0],
+                window.innerWidth,
+                window.innerHeight
+              );
+            }
+          } else {
+            pushToast('This shared link is unavailable or was turned off.', 'error');
+            window.history.replaceState({}, '', window.location.pathname);
+          }
+        } catch (err) {
+          console.error('Failed to open shared desk:', err);
+          pushToast('Could not load shared desk.', 'error');
+        } finally {
+          setLoadingShared(false);
+        }
+      }
+    });
+  }, [
+    focusChapter,
+    init,
+    initAuth,
+    openSharedBoard,
+    pushToast,
+    reloadAfterCloudSync,
+    setSidebarOpen,
+  ]);
+
+  // Clear shared PDF owner context whenever leaving shared view
+  useEffect(() => {
+    if (view !== 'shared') {
+      setActiveSharedOwnerId(null);
+    }
+  }, [view]);
 
   const handleOpenBoardWithPdfPrompt = async (
     boardId: string,
@@ -31,6 +96,12 @@ export const App: React.FC = () => {
     await openBoard(boardId);
     setDroppedFile(file);
     setPdfModalOpen(true);
+  };
+
+  const handleExitShared = () => {
+    setActiveSharedOwnerId(null);
+    window.history.replaceState({}, '', window.location.pathname);
+    void goHome();
   };
 
   const handleDragOver = (e: React.DragEvent) => {
@@ -61,10 +132,10 @@ export const App: React.FC = () => {
     }
   };
 
-  if (!initialized) {
+  if (!initialized || loadingShared) {
     return (
       <div className="w-full h-full flex items-center justify-center bg-[#f9f8f4] text-[#576a60] text-sm">
-        Opening Spreads...
+        {loadingShared ? 'Opening shared study desk...' : 'Opening Spreads...'}
       </div>
     );
   }
@@ -93,12 +164,16 @@ export const App: React.FC = () => {
         }}
       />
 
-      <Toolbar
-        onOpenPdfImport={() => {
-          setDroppedFile(null);
-          setPdfModalOpen(true);
-        }}
-      />
+      {view === 'shared' ? (
+        <SharedDeskBanner onExitShared={handleExitShared} />
+      ) : (
+        <Toolbar
+          onOpenPdfImport={() => {
+            setDroppedFile(null);
+            setPdfModalOpen(true);
+          }}
+        />
+      )}
 
       <ChapterSidebar
         viewport={viewport}
@@ -106,19 +181,36 @@ export const App: React.FC = () => {
           setDroppedFile(null);
           setPdfModalOpen(true);
         }}
+        onOpenExport={() => setExportModalOpen(true)}
+        onOpenShare={() => setShareModalOpen(true)}
+        onExitShared={handleExitShared}
       />
+
+      <MobileReviewBar viewport={viewport} />
 
       <ZoomControls viewport={viewport} />
 
-      <PdfImportModal
-        open={pdfModalOpen}
-        initialFile={droppedFile}
-        viewport={viewport}
-        onClose={() => {
-          setPdfModalOpen(false);
-          setDroppedFile(null);
-        }}
-      />
+      {view === 'board' && (
+        <>
+          <PdfImportModal
+            open={pdfModalOpen}
+            initialFile={droppedFile}
+            viewport={viewport}
+            onClose={() => {
+              setPdfModalOpen(false);
+              setDroppedFile(null);
+            }}
+          />
+          <ExportModal
+            open={exportModalOpen}
+            onClose={() => setExportModalOpen(false)}
+          />
+          <ShareModal
+            open={shareModalOpen}
+            onClose={() => setShareModalOpen(false)}
+          />
+        </>
+      )}
 
       <ToastBar />
 

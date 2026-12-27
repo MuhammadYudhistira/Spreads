@@ -16,6 +16,7 @@ export interface StorageRepository {
   createBoard(title: string): Promise<BoardDocument>;
   saveBoardMeta(meta: BoardMeta): Promise<void>;
   saveBoardContent(boardId: string, content: BoardContent): Promise<void>;
+  upsertBoardDocument(doc: BoardDocument): Promise<void>;
   deleteBoard(boardId: string): Promise<void>;
 
   savePdfBlob(

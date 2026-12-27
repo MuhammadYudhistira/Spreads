@@ -6,6 +6,7 @@ import {
   computePointsBBox,
   createId,
   getShapeBBox,
+  pointInPolygon,
   rectsIntersect,
   screenToWorld,
   shapeHitsPoint,
@@ -15,6 +16,7 @@ import {
   drawActiveStroke,
   drawArrow,
   drawDotGrid,
+  drawLassoPolygon,
   drawMarqueeBox,
   drawSelectionOverlay,
   drawShape,
@@ -55,7 +57,10 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
   const camera = useBoardStore((s) => s.camera);
   const content = useBoardStore((s) => s.content);
   const tool = useBoardStore((s) => s.tool);
+  const view = useBoardStore((s) => s.view);
+  const reviewMode = useBoardStore((s) => s.reviewMode);
   const selectedItems = useBoardStore((s) => s.selectedItems);
+  const isReadOnly = view === 'shared' || reviewMode;
   const penColor = useBoardStore((s) => s.penColor);
   const penSize = useBoardStore((s) => s.penSize);
   const highlighterColor = useBoardStore((s) => s.highlighterColor);
@@ -166,6 +171,12 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     end: Point;
   } | null>(null);
 
+  // Freeform Lasso polygon drag in Lasso mode (S)
+  const lassoRef = useRef<{
+    pointerId: number;
+    points: Point[];
+  } | null>(null);
+
   // Chapter dragging / resizing
   const chapterDragRef = useRef<{
     chapterId: string;
@@ -259,10 +270,14 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       }
 
       if (isEditingText || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (useBoardStore.getState().view === 'shared') return;
 
       switch (e.key.toLowerCase()) {
         case 'v':
           setTool('select');
+          break;
+        case 's':
+          setTool('lasso');
           break;
         case 'h':
           setTool('pan');
@@ -583,6 +598,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       activeShapeRef.current ||
       activeArrowRef.current ||
       marqueeRef.current ||
+      lassoRef.current ||
       activeEraserRef.current?.cursor;
     if (!hasLive) return;
 
@@ -592,6 +608,10 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
 
     if (marqueeRef.current) {
       drawMarqueeBox(ctx, marqueeRef.current.start, marqueeRef.current.end, cam.zoom);
+    }
+
+    if (lassoRef.current) {
+      drawLassoPolygon(ctx, lassoRef.current.points, cam.zoom);
     }
 
     if (activeShapeRef.current) {
@@ -879,6 +899,66 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     return found;
   };
 
+  const findItemsInLasso = (polygon: Point[]): SelectionItem[] => {
+    if (polygon.length < 3) return [];
+    const found: SelectionItem[] = [];
+
+    for (const s of content.strokes) {
+      if (s.points.length === 0) continue;
+      const cx = (s.bbox.minX + s.bbox.maxX) * 0.5;
+      const cy = (s.bbox.minY + s.bbox.maxY) * 0.5;
+      if (pointInPolygon({ x: cx, y: cy }, polygon)) {
+        found.push({ type: 'stroke', id: s.id });
+        continue;
+      }
+      // Also match if >= 40% of sampled stroke points fall inside the lasso loop
+      let insideCount = 0;
+      const stride = Math.max(1, Math.floor(s.points.length / 16));
+      let sampled = 0;
+      for (let i = 0; i < s.points.length; i += stride) {
+        sampled++;
+        if (pointInPolygon({ x: s.points[i][0], y: s.points[i][1] }, polygon)) {
+          insideCount++;
+        }
+      }
+      if (sampled > 0 && insideCount / sampled >= 0.4) {
+        found.push({ type: 'stroke', id: s.id });
+      }
+    }
+
+    for (const sh of content.shapes ?? []) {
+      const cx = sh.x + sh.width * 0.5;
+      const cy = sh.y + sh.height * 0.5;
+      if (pointInPolygon({ x: cx, y: cy }, polygon)) {
+        found.push({ type: 'shape', id: sh.id });
+      }
+    }
+
+    for (const a of content.arrows) {
+      const mid = {
+        x: (a.from.x + a.to.x) * 0.5,
+        y: (a.from.y + a.to.y) * 0.5,
+      };
+      if (
+        pointInPolygon(mid, polygon) ||
+        pointInPolygon(a.from, polygon) ||
+        pointInPolygon(a.to, polygon)
+      ) {
+        found.push({ type: 'arrow', id: a.id });
+      }
+    }
+
+    for (const n of content.notes) {
+      const cx = n.x + n.width * 0.5;
+      const cy = n.y + n.height * 0.5;
+      if (pointInPolygon({ x: cx, y: cy }, polygon)) {
+        found.push({ type: 'note', id: n.id });
+      }
+    }
+
+    return found;
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button === 2) return;
     const screenPt = getLocalScreenPoint(e);
@@ -908,6 +988,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
 
     const isMiddleMouse = e.button === 1;
     const shouldForcePan =
+      isReadOnly ||
       isMiddleMouse ||
       spacePressed ||
       tool === 'pan' ||
@@ -926,6 +1007,17 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     }
 
     const worldPt = screenToWorld(screenPt.x, screenPt.y, camera);
+
+    if (tool === 'lasso') {
+      setEditingShapeLabelId(null);
+      clearSelection();
+      lassoRef.current = {
+        pointerId: e.pointerId,
+        points: [worldPt],
+      };
+      drawLiveLayer();
+      return;
+    }
 
     if (tool === 'select') {
       setEditingShapeLabelId(null);
@@ -1150,7 +1242,33 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       }
     }
 
+    // Freeform Lasso polygon drag
+    if (lassoRef.current && lassoRef.current.pointerId === e.pointerId) {
+      const worldPt = screenToWorld(screenPt.x, screenPt.y, camera);
+      const pts = lassoRef.current.points;
+      const last = pts[pts.length - 1];
+      if (!last || Math.hypot(worldPt.x - last.x, worldPt.y - last.y) >= 4 / camera.zoom) {
+        pts.push(worldPt);
+        drawLiveLayer();
+      }
+      return;
+    }
+
     // Marquee Box-Select drag
+    if (lassoRef.current && lassoRef.current.pointerId === e.pointerId) {
+      const l = lassoRef.current;
+      lassoRef.current = null;
+      if (l.points.length >= 3) {
+        const found = findItemsInLasso(l.points);
+        if (found.length > 0) {
+          setTool('select');
+          setSelectedItems(found);
+        }
+      }
+      drawLiveLayer();
+      drawScene();
+    }
+
     if (marqueeRef.current && marqueeRef.current.pointerId === e.pointerId) {
       marqueeRef.current.end = screenToWorld(screenPt.x, screenPt.y, camera);
       drawLiveLayer();
@@ -1234,6 +1352,20 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     }
 
     // Panning
+    if (lassoRef.current && lassoRef.current.pointerId === e.pointerId) {
+      const l = lassoRef.current;
+      lassoRef.current = null;
+      if (l.points.length >= 3) {
+        const found = findItemsInLasso(l.points);
+        if (found.length > 0) {
+          setTool('select');
+          setSelectedItems(found);
+        }
+      }
+      drawLiveLayer();
+      drawScene();
+    }
+
     if (marqueeRef.current && marqueeRef.current.pointerId === e.pointerId) {
       const m = marqueeRef.current;
       marqueeRef.current = null;
@@ -1349,6 +1481,20 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       if (touchPointsRef.current.size < 2) {
         lastPinchRef.current = null;
       }
+    }
+
+    if (lassoRef.current && lassoRef.current.pointerId === e.pointerId) {
+      const l = lassoRef.current;
+      lassoRef.current = null;
+      if (l.points.length >= 3) {
+        const found = findItemsInLasso(l.points);
+        if (found.length > 0) {
+          setTool('select');
+          setSelectedItems(found);
+        }
+      }
+      drawLiveLayer();
+      drawScene();
     }
 
     if (marqueeRef.current && marqueeRef.current.pointerId === e.pointerId) {
@@ -1529,8 +1675,10 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
   );
 
   const notesInteractive =
-    tool === 'select' || tool === 'pan' || tool === 'note' || tool === 'text';
+    !isReadOnly &&
+    (tool === 'select' || tool === 'pan' || tool === 'note' || tool === 'text');
   const isEmptyBoard =
+    !isReadOnly &&
     content.chapters.length === 0 &&
     content.pages.length === 0 &&
     content.strokes.length === 0 &&
@@ -1539,7 +1687,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
 
   const cursorClass = isPanning
     ? 'cursor-grabbing'
-    : spacePressed || tool === 'pan'
+    : isReadOnly || spacePressed || tool === 'pan'
       ? 'cursor-grab'
       : tool === 'select'
         ? 'cursor-default'
@@ -1611,7 +1759,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
                   transform: `translate(${sx + 12}px, ${sy - 16}px)`,
                 }}
                 onPointerDown={(e) => {
-                  if (isEditing) {
+                  if (isReadOnly || isEditing) {
                     e.stopPropagation();
                     return;
                   }
@@ -1663,31 +1811,35 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
                   </span>
                 )}
 
-                <button
-                  type="button"
-                  title="Rename chapter"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => setEditingChapterId(ch.id)}
-                  className="p-0.5 text-[#83948b] hover:text-[#192821] rounded transition-colors"
-                >
-                  <Pencil className="w-3 h-3" />
-                </button>
-                <button
-                  type="button"
-                  title="Remove chapter frame"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => {
-                    const hasPages = content.pages.some((p) => p.chapterId === ch.id);
-                    if (hasPages) {
-                      setChapterToDelete(ch);
-                    } else {
-                      deleteChapter(ch.id, false);
-                    }
-                  }}
-                  className="p-0.5 text-[#83948b] hover:text-rose-600 rounded transition-colors"
-                >
-                  <Trash2 className="w-3 h-3" />
-                </button>
+                {!isReadOnly && (
+                  <>
+                    <button
+                      type="button"
+                      title="Rename chapter"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() => setEditingChapterId(ch.id)}
+                      className="p-0.5 text-[#83948b] hover:text-[#192821] rounded transition-colors"
+                    >
+                      <Pencil className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Remove chapter frame"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() => {
+                        const hasPages = content.pages.some((p) => p.chapterId === ch.id);
+                        if (hasPages) {
+                          setChapterToDelete(ch);
+                        } else {
+                          deleteChapter(ch.id, false);
+                        }
+                      }}
+                      className="p-0.5 text-[#83948b] hover:text-rose-600 rounded transition-colors"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </>
+                )}
               </div>
 
               {/* Chapter Frame Bottom-Right Resize Handle */}

@@ -8,6 +8,7 @@ import {
   type PdfPageNode,
 } from '../types/board';
 import { storageRepo } from '../storage/indexedDbRepo';
+import { downloadPdfFromCloudIfAvailable } from '../storage/cloudSync';
 import { createId } from '../utils/geometry';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -93,6 +94,13 @@ interface QueuedRenderJob {
 let activeRenderCount = 0;
 let pendingQueue: QueuedRenderJob[] = [];
 let onAnyRenderComplete: (() => void) | null = null;
+let sharedOwnerIdContext: string | null = null;
+
+export function setActiveSharedOwnerId(ownerId: string | null): void {
+  if (sharedOwnerIdContext !== ownerId) {
+    sharedOwnerIdContext = ownerId;
+  }
+}
 
 export function quantizeRenderScale(zoom: number, dpr: number): number {
   const desired = zoom * Math.min(dpr, 2);
@@ -121,7 +129,15 @@ export async function getPdfDocument(pdfId: string): Promise<PDFDocumentProxy | 
   if (existing) return existing;
 
   const promise = (async () => {
-    const blob = await storageRepo.getPdfBlob(pdfId);
+    let blob = sharedOwnerIdContext ? null : await storageRepo.getPdfBlob(pdfId);
+    if (!blob) {
+      // Lazy cloud fallback: fetch from owner's Storage folder (self or shared desk owner)
+      blob = await downloadPdfFromCloudIfAvailable(
+        pdfId,
+        'synced',
+        sharedOwnerIdContext
+      );
+    }
     if (!blob) return null;
     // Pass Uint8Array directly without duplicating a 50MB ArrayBuffer in memory
     const task = pdfjsLib.getDocument({ data: new Uint8Array(blob) });

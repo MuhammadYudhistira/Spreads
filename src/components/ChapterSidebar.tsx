@@ -1,15 +1,19 @@
 import React, { useState } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
   Check,
   Download,
+  FileDown,
   FileText,
   FolderPlus,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
+  Share2,
 } from 'lucide-react';
 import { useBoardStore } from '../store/boardStore';
+import { useAuthStore } from '../store/authStore';
 import type { ChapterFrame } from '../types/board';
 import { screenToWorld } from '../utils/geometry';
 import { SpreadsLogo } from './SpreadsLogo';
@@ -17,30 +21,52 @@ import { SpreadsLogo } from './SpreadsLogo';
 interface ChapterSidebarProps {
   viewport: { width: number; height: number };
   onOpenPdfImport: () => void;
+  onOpenExport: () => void;
+  onOpenShare: () => void;
+  onExitShared?: () => void;
 }
 
 export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
   viewport,
   onOpenPdfImport,
+  onOpenExport,
+  onOpenShare,
+  onExitShared,
 }) => {
   const sidebarOpen = useBoardStore((s) => s.sidebarOpen);
   const setSidebarOpen = useBoardStore((s) => s.setSidebarOpen);
 
+  const view = useBoardStore((s) => s.view);
   const title = useBoardStore((s) => s.title);
+  const isPublic = useBoardStore((s) => s.isPublic);
+  const reviewMode = useBoardStore((s) => s.reviewMode);
   const camera = useBoardStore((s) => s.camera);
   const content = useBoardStore((s) => s.content);
   const saveStatus = useBoardStore((s) => s.saveStatus);
+  const authUser = useAuthStore((s) => s.user);
+  const syncState = useAuthStore((s) => s.syncState);
 
   const goHome = useBoardStore((s) => s.goHome);
   const renameBoard = useBoardStore((s) => s.renameBoard);
   const exportActiveBoard = useBoardStore((s) => s.exportActiveBoard);
   const focusChapter = useBoardStore((s) => s.focusChapter);
   const addBlankChapter = useBoardStore((s) => s.addBlankChapter);
+  const setReviewMode = useBoardStore((s) => s.setReviewMode);
   const pushToast = useBoardStore((s) => s.pushToast);
 
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(title);
-  const [exporting, setExporting] = useState(false);
+  const [exportingBackup, setExportingBackup] = useState(false);
+
+  const isSharedView = view === 'shared';
+
+  const handleBackHome = () => {
+    if (isSharedView && onExitShared) {
+      onExitShared();
+    } else {
+      void goHome();
+    }
+  };
 
   const jumpToChapter = (ch: ChapterFrame) => {
     focusChapter(ch, viewport.width, viewport.height);
@@ -55,8 +81,8 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
     focusChapter(ch, viewport.width, viewport.height);
   };
 
-  const handleExport = async () => {
-    setExporting(true);
+  const handleExportJsonBackup = async () => {
+    setExportingBackup(true);
     try {
       const bundle = await exportActiveBoard();
       const blob = new Blob([JSON.stringify(bundle)], {
@@ -74,7 +100,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
       console.error('Export failed:', err);
       pushToast('Could not export desk backup.', 'error');
     } finally {
-      setExporting(false);
+      setExportingBackup(false);
     }
   };
 
@@ -84,7 +110,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
         <button
           type="button"
           title="Back to all desks"
-          onClick={() => goHome()}
+          onClick={handleBackHome}
           className="flex items-center gap-1.5 px-2.5 h-8 rounded-[5px] text-xs font-medium text-[#3f5248] hover:bg-[#f3f4f0] hover:text-[#192821] transition-colors cursor-pointer"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
@@ -110,7 +136,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
         <button
           type="button"
           title="Back to all desks"
-          onClick={() => goHome()}
+          onClick={handleBackHome}
           className="flex items-center gap-2 px-2 py-1.5 rounded-[5px] hover:bg-[#f3f4f0] transition-colors cursor-pointer group"
         >
           <ArrowLeft className="w-3.5 h-3.5 text-[#576a60] group-hover:text-[#192821] transition-colors" />
@@ -126,9 +152,9 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
         </button>
       </div>
 
-      {/* Current Desk Title (no switcher here — switch desks via Home) */}
-      <div className="px-4 py-3 border-b border-[#e7ece8] shrink-0">
-        {editingTitle ? (
+      {/* Current Desk Title + Quick Desk Actions */}
+      <div className="px-4 py-3 border-b border-[#e7ece8] space-y-2.5 shrink-0">
+        {editingTitle && !isSharedView ? (
           <div className="flex items-center gap-1">
             <input
               autoFocus
@@ -163,15 +189,16 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
           <div className="flex items-center justify-between gap-2">
             <h1
               onDoubleClick={() => {
+                if (isSharedView) return;
                 setTitleDraft(title);
                 setEditingTitle(true);
               }}
-              title="Double-click to rename this desk"
+              title={isSharedView ? title : 'Double-click to rename this desk'}
               className="font-editorial text-[19px] font-medium text-[#192821] truncate leading-tight"
             >
               {title}
             </h1>
-            <div className="flex items-center gap-0.5 shrink-0">
+            {!isSharedView && (
               <button
                 type="button"
                 title="Rename desk"
@@ -179,20 +206,71 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
                   setTitleDraft(title);
                   setEditingTitle(true);
                 }}
-                className="p-1 rounded-[5px] text-[#83948b] hover:text-[#192821] hover:bg-[#f3f4f0] cursor-pointer"
+                className="p-1 rounded-[5px] text-[#83948b] hover:text-[#192821] hover:bg-[#f3f4f0] cursor-pointer shrink-0"
               >
                 <Pencil className="w-3.5 h-3.5" />
               </button>
-              <button
-                type="button"
-                disabled={exporting}
-                title="Back up desk (.spreads.json)"
-                onClick={handleExport}
-                className="p-1 rounded-[5px] text-[#83948b] hover:text-[#192821] hover:bg-[#f3f4f0] cursor-pointer disabled:opacity-40"
-              >
-                <Download className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            )}
+          </div>
+        )}
+
+        {/* Action Strip: Review Mode, Export PDF/PNG, Share Link, JSON Backup */}
+        {!isSharedView && (
+          <div className="grid grid-cols-4 gap-1">
+            <button
+              type="button"
+              title="Toggle clean chapter Review / Reader mode"
+              onClick={() => {
+                const next = !reviewMode;
+                setReviewMode(next);
+                if (next && content.chapters.length > 0) {
+                  focusChapter(content.chapters[0], viewport.width, viewport.height);
+                }
+              }}
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-[6px] border text-[10.5px] font-medium transition-colors cursor-pointer ${
+                reviewMode
+                  ? 'bg-[#ebf3ee] border-[#c4dccd] text-[#2f5040]'
+                  : 'bg-[#f9f8f4] border-[#e7ece8] text-[#3f5248] hover:bg-[#f3f4f0]'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Read</span>
+            </button>
+
+            <button
+              type="button"
+              title="Export annotated PDF or PNG"
+              onClick={onOpenExport}
+              className="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-[6px] border bg-[#f9f8f4] border-[#e7ece8] text-[#3f5248] hover:bg-[#f3f4f0] text-[10.5px] font-medium transition-colors cursor-pointer"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              <span>Export</span>
+            </button>
+
+            <button
+              type="button"
+              title={isPublic ? 'Shared link is active' : 'Share read-only link'}
+              onClick={onOpenShare}
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-[6px] border text-[10.5px] font-medium transition-colors cursor-pointer ${
+                isPublic
+                  ? 'bg-[#ebf3ee] border-[#c4dccd] text-[#2f5040]'
+                  : 'bg-[#f9f8f4] border-[#e7ece8] text-[#3f5248] hover:bg-[#f3f4f0]'
+              }`}
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>Share</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={exportingBackup}
+              title="Download .spreads.json backup"
+              onClick={() => void handleExportJsonBackup()}
+              className="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-[6px] border bg-[#f9f8f4] border-[#e7ece8] text-[#3f5248] hover:bg-[#f3f4f0] text-[10.5px] font-medium transition-colors cursor-pointer disabled:opacity-40"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Backup</span>
+            </button>
           </div>
         )}
       </div>
@@ -203,29 +281,35 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
           <span className="text-[12px] font-semibold text-[#576a60]">
             Chapters
           </span>
-          <button
-            type="button"
-            title="Add blank chapter section"
-            onClick={handleAddBlankSection}
-            className="flex items-center gap-1 text-[11.5px] font-medium text-[#576a60] hover:text-[#192821] px-1.5 py-0.5 rounded-[5px] hover:bg-[#f3f4f0] transition-colors cursor-pointer"
-          >
-            <FolderPlus className="w-3.5 h-3.5" />
-            Add section
-          </button>
+          {!isSharedView && (
+            <button
+              type="button"
+              title="Add blank chapter section"
+              onClick={handleAddBlankSection}
+              className="flex items-center gap-1 text-[11.5px] font-medium text-[#576a60] hover:text-[#192821] px-1.5 py-0.5 rounded-[5px] hover:bg-[#f3f4f0] transition-colors cursor-pointer"
+            >
+              <FolderPlus className="w-3.5 h-3.5" />
+              Add section
+            </button>
+          )}
         </div>
 
         {content.chapters.length === 0 ? (
           <div className="rounded-[6px] border border-dashed border-[#c8d4cc] bg-[#f9f8f4] p-4">
             <p className="text-[12.5px] text-[#576a60] leading-relaxed">
-              Open a PDF to break it into indexed chapter sheets, or add a blank section.
+              {isSharedView
+                ? 'This shared desk has no chapter frames.'
+                : 'Open a PDF to break it into indexed chapter sheets, or add a blank section.'}
             </p>
-            <button
-              type="button"
-              onClick={onOpenPdfImport}
-              className="mt-3 w-full py-1.5 rounded-[6px] bg-[#3b624f] hover:bg-[#2f5040] text-white text-xs font-semibold transition-colors cursor-pointer"
-            >
-              Open a PDF
-            </button>
+            {!isSharedView && (
+              <button
+                type="button"
+                onClick={onOpenPdfImport}
+                className="mt-3 w-full py-1.5 rounded-[6px] bg-[#3b624f] hover:bg-[#2f5040] text-white text-xs font-semibold transition-colors cursor-pointer"
+              >
+                Open a PDF
+              </button>
+            )}
           </div>
         ) : (
           <div className="space-y-0.5">
@@ -284,18 +368,32 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
         <span className="flex items-center gap-1.5">
           <span
             className={`w-1.5 h-1.5 rounded-full ${
-              saveStatus === 'saved'
-                ? 'bg-emerald-600'
-                : saveStatus === 'saving'
-                  ? 'bg-[#3b624f] animate-pulse'
-                  : 'bg-rose-600'
+              isSharedView
+                ? 'bg-[#7aaf91]'
+                : saveStatus === 'error' || (authUser && syncState === 'error')
+                  ? 'bg-rose-600'
+                  : saveStatus === 'saving' || (authUser && syncState === 'syncing')
+                    ? 'bg-[#7aaf91] animate-pulse'
+                    : authUser && syncState === 'offline'
+                      ? 'bg-amber-500'
+                      : 'bg-[#3b624f]'
             }`}
           />
-          {saveStatus === 'saved'
-            ? 'Saved on this device'
+          {isSharedView
+            ? 'Shared read-only view'
             : saveStatus === 'saving'
               ? 'Saving...'
-              : 'Save failed'}
+              : saveStatus === 'error'
+                ? 'Save failed'
+                : authUser
+                  ? syncState === 'syncing'
+                    ? 'Syncing...'
+                    : syncState === 'offline'
+                      ? 'Saved offline'
+                      : syncState === 'error'
+                        ? 'Local only (sync error)'
+                        : 'Saved & synced'
+                  : 'Saved on this device'}
         </span>
         <span className="tabular-nums text-[#83948b]">
           {content.strokes.length} strokes

@@ -11,6 +11,7 @@ const SHORTCUT_GROUPS = [
     title: 'Drawing and shapes',
     items: [
       { keys: ['V'], label: 'Select and box-select' },
+      { keys: ['S'], label: 'Lasso select' },
       { keys: ['H'], label: 'Pan desk' },
       { keys: ['R'], label: 'Rectangle' },
       { keys: ['D'], label: 'Diamond' },

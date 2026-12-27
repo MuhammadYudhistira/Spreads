@@ -23,6 +23,7 @@ import {
 } from '../types/board';
 import { storageRepo } from '../storage/indexedDbRepo';
 import { prewarmPdfDocuments } from '../pdf/pdfService';
+import { useAuthStore } from './authStore';
 import { clamp, createId } from '../utils/geometry';
 
 const MAX_HISTORY = 60;
@@ -40,13 +41,17 @@ export interface ToastMessage {
 
 interface BoardState {
   initialized: boolean;
-  view: 'home' | 'board';
+  view: 'home' | 'board' | 'shared';
   boards: BoardMeta[];
   boardPreviews: BoardDocument[];
   activeBoardId: string | null;
   title: string;
   createdAt: number;
   updatedAt: number;
+  isPublic: boolean;
+  shareToken: string | null;
+  sharedOwnerId: string | null;
+  reviewMode: boolean;
   camera: Camera;
   content: BoardContent;
 
@@ -74,8 +79,12 @@ interface BoardState {
   // Lifecycle & navigation
   init: () => Promise<void>;
   refreshBoardPreviews: () => Promise<void>;
+  reloadAfterCloudSync: () => Promise<void>;
   goHome: () => Promise<void>;
   openBoard: (boardId: string) => Promise<void>;
+  openSharedBoard: (doc: BoardDocument, ownerId: string) => void;
+  setActiveBoardSharing: (isPublic: boolean, shareToken: string | null) => void;
+  setReviewMode: (enabled: boolean) => void;
   selectBoard: (boardId: string) => Promise<void>;
   createBoard: (title?: string, openImmediately?: boolean) => Promise<BoardDocument>;
   renameBoard: (title: string) => void;
@@ -118,6 +127,8 @@ interface BoardState {
   deleteSelectedItems: () => void;
   duplicateSelectedItems: () => void;
   moveSelectedItemsBy: (dx: number, dy: number) => void;
+  recolorSelectedStrokes: (color: string) => void;
+  scaleSelectedItems: (factor: number, recordHistory?: boolean) => void;
   setPenColor: (color: string) => void;
   setPenSize: (size: number) => void;
   setHighlighterColor: (color: string) => void;
@@ -242,17 +253,27 @@ export const useBoardStore = create<BoardState>((set, get) => {
     const nextPast = recordHistory
       ? [...state.past.slice(-(MAX_HISTORY - 1)), state.content]
       : state.past;
+    const now = Date.now();
 
     set({
       content: nextContent,
       past: nextPast,
       future: recordHistory ? [] : state.future,
-      updatedAt: Date.now(),
+      updatedAt: now,
     });
 
     scheduleContentSave(state.activeBoardId, nextContent, (saveStatus) =>
       set({ saveStatus })
     );
+
+    useAuthStore.getState().scheduleCloudPush({
+      id: state.activeBoardId,
+      title: state.title,
+      camera: state.camera,
+      createdAt: state.createdAt,
+      updatedAt: now,
+      content: nextContent,
+    });
   };
 
   return {
@@ -264,6 +285,10 @@ export const useBoardStore = create<BoardState>((set, get) => {
     title: 'My First Desk',
     createdAt: Date.now(),
     updatedAt: Date.now(),
+    isPublic: false,
+    shareToken: null,
+    sharedOwnerId: null,
+    reviewMode: false,
     camera: { x: 120, y: 120, zoom: 0.85 },
     content: structuredClone(EMPTY_BOARD_CONTENT),
     past: [],
@@ -321,6 +346,41 @@ export const useBoardStore = create<BoardState>((set, get) => {
       set({ boardPreviews, boards });
     },
 
+    reloadAfterCloudSync: async () => {
+      const boardPreviews = await storageRepo.listBoardsWithContent();
+      const boards = boardPreviews.map(({ content: _c, ...meta }) => meta);
+      const state = get();
+
+      if (state.view === 'board' && state.activeBoardId) {
+        const updatedActive = boardPreviews.find((b) => b.id === state.activeBoardId);
+        if (!updatedActive) {
+          // Board was deleted on another device
+          set({
+            boards,
+            boardPreviews,
+            view: 'home',
+            activeBoardId: boardPreviews[0]?.id ?? null,
+            selectedItems: [],
+          });
+          get().pushToast('This desk was deleted on another device.', 'info');
+          return;
+        }
+        if (updatedActive.updatedAt > state.updatedAt + 500) {
+          // Live-update content & title while preserving this device's own camera position!
+          set({
+            boards,
+            boardPreviews,
+            title: updatedActive.title,
+            updatedAt: updatedActive.updatedAt,
+            content: updatedActive.content,
+          });
+          return;
+        }
+      }
+
+      set({ boards, boardPreviews });
+    },
+
     goHome: async () => {
       const state = get();
       // Flush any pending unsaved board content & camera immediately before showing previews
@@ -333,6 +393,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
           clearTimeout(metaSaveTimer);
           metaSaveTimer = null;
         }
+        const now = Date.now();
         try {
           await storageRepo.saveBoardContent(state.activeBoardId, state.content);
           await storageRepo.saveBoardMeta({
@@ -340,7 +401,15 @@ export const useBoardStore = create<BoardState>((set, get) => {
             title: state.title,
             camera: state.camera,
             createdAt: state.createdAt,
-            updatedAt: Date.now(),
+            updatedAt: now,
+          });
+          void useAuthStore.getState().flushCloudPush({
+            id: state.activeBoardId,
+            title: state.title,
+            camera: state.camera,
+            createdAt: state.createdAt,
+            updatedAt: now,
+            content: state.content,
           });
         } catch (err) {
           console.error('Failed to flush active board:', err);
@@ -359,8 +428,61 @@ export const useBoardStore = create<BoardState>((set, get) => {
 
     openBoard: async (boardId: string) => {
       await get().selectBoard(boardId);
-      set({ view: 'board', selectedItems: [] });
+      set({ view: 'board', selectedItems: [], reviewMode: false, sharedOwnerId: null });
     },
+
+    openSharedBoard: (doc: BoardDocument, ownerId: string) => {
+      set({
+        view: 'shared',
+        activeBoardId: doc.id,
+        title: doc.title,
+        createdAt: doc.createdAt,
+        updatedAt: doc.updatedAt,
+        isPublic: true,
+        shareToken: doc.shareToken ?? null,
+        sharedOwnerId: ownerId,
+        reviewMode: true,
+        camera: doc.camera,
+        content: doc.content,
+        past: [],
+        future: [],
+        selectedItems: [],
+        saveStatus: 'saved',
+      });
+    },
+
+    setActiveBoardSharing: (isPublic, shareToken) => {
+      const state = get();
+      if (!state.activeBoardId) return;
+      const now = Date.now();
+      const updatedMeta: BoardMeta = {
+        id: state.activeBoardId,
+        title: state.title,
+        camera: state.camera,
+        createdAt: state.createdAt,
+        updatedAt: now,
+        isPublic,
+        shareToken,
+      };
+      set({
+        isPublic,
+        shareToken,
+        updatedAt: now,
+        boards: state.boards.map((b) =>
+          b.id === state.activeBoardId ? { ...b, isPublic, shareToken, updatedAt: now } : b
+        ),
+        boardPreviews: state.boardPreviews.map((b) =>
+          b.id === state.activeBoardId ? { ...b, isPublic, shareToken, updatedAt: now } : b
+        ),
+      });
+      scheduleMetaSave(updatedMeta);
+    },
+
+    setReviewMode: (reviewMode) =>
+      set((state) => ({
+        reviewMode,
+        selectedItems: reviewMode ? [] : state.selectedItems,
+      })),
 
     selectBoard: async (boardId: string) => {
       const doc = await storageRepo.loadBoard(boardId);
@@ -375,6 +497,8 @@ export const useBoardStore = create<BoardState>((set, get) => {
         title: doc.title,
         createdAt: doc.createdAt,
         updatedAt: doc.updatedAt,
+        isPublic: Boolean(doc.isPublic),
+        shareToken: doc.shareToken ?? null,
         camera: doc.camera,
         content: doc.content,
         past: [],
@@ -386,6 +510,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
 
     createBoard: async (title = 'Untitled desk', openImmediately = true) => {
       const doc = await storageRepo.createBoard(title);
+      useAuthStore.getState().scheduleCloudPush(doc);
       const boardPreviews = await storageRepo.listBoardsWithContent();
       const boards = boardPreviews.map(({ content: _c, ...meta }) => meta);
       set({
@@ -433,14 +558,24 @@ export const useBoardStore = create<BoardState>((set, get) => {
         ),
       });
       scheduleMetaSave(updatedMeta);
+      useAuthStore.getState().scheduleCloudPush({
+        ...updatedMeta,
+        content: state.content,
+      });
     },
 
     renameBoardById: async (boardId: string, title: string) => {
       const clean = title.trim() || 'Untitled desk';
       const doc = await storageRepo.loadBoard(boardId);
       if (!doc) return;
+      const now = Date.now();
       const { content: _c, ...meta } = doc;
-      await storageRepo.saveBoardMeta({ ...meta, title: clean, updatedAt: Date.now() });
+      await storageRepo.saveBoardMeta({ ...meta, title: clean, updatedAt: now });
+      useAuthStore.getState().scheduleCloudPush({
+        ...doc,
+        title: clean,
+        updatedAt: now,
+      });
       const boardPreviews = await storageRepo.listBoardsWithContent();
       const boards = boardPreviews.map(({ content: _content, ...m }) => m);
       set((state) => ({
@@ -451,7 +586,10 @@ export const useBoardStore = create<BoardState>((set, get) => {
     },
 
     deleteBoard: async (boardId: string) => {
+      const existing = await storageRepo.loadBoard(boardId);
+      const pdfIds = existing?.content.pdfs.map((p) => p.id) ?? [];
       await storageRepo.deleteBoard(boardId);
+      void useAuthStore.getState().cloudDeleteBoard(boardId, pdfIds);
       const boardPreviews = await storageRepo.listBoardsWithContent();
       const boards = boardPreviews.map(({ content: _c, ...meta }) => meta);
 
@@ -502,6 +640,7 @@ export const useBoardStore = create<BoardState>((set, get) => {
       openImmediately = true
     ) => {
       const imported = await storageRepo.importBoardBundle(bundle);
+      useAuthStore.getState().scheduleCloudPush(imported);
       const boardPreviews = await storageRepo.listBoardsWithContent();
       const boards = boardPreviews.map(({ content: _c, ...meta }) => meta);
       set({
@@ -659,7 +798,9 @@ export const useBoardStore = create<BoardState>((set, get) => {
     setTool: (tool) =>
       set((state) => ({
         tool,
-        selectedItems: tool === 'select' ? state.selectedItems : [],
+        reviewMode: false,
+        selectedItems:
+          tool === 'select' || tool === 'lasso' ? state.selectedItems : [],
       })),
     setSelectedItems: (selectedItems) => set({ selectedItems }),
     clearSelection: () => set({ selectedItems: [] }),
@@ -795,6 +936,135 @@ export const useBoardStore = create<BoardState>((set, get) => {
           ),
         }),
         false
+      );
+    },
+
+    recolorSelectedStrokes: (color) => {
+      const strokeIds = new Set(
+        get()
+          .selectedItems.filter((i) => i.type === 'stroke')
+          .map((i) => i.id)
+      );
+      if (strokeIds.size === 0) return;
+      commitContent((prev) => ({
+        ...prev,
+        strokes: prev.strokes.map((s) =>
+          strokeIds.has(s.id) ? { ...s, color } : s
+        ),
+      }));
+    },
+
+    scaleSelectedItems: (factor, recordHistory = true) => {
+      const state = get();
+      const items = state.selectedItems;
+      if (items.length === 0 || factor <= 0.1) return;
+
+      const shapeSet = new Set(items.filter((i) => i.type === 'shape').map((i) => i.id));
+      const arrowSet = new Set(items.filter((i) => i.type === 'arrow').map((i) => i.id));
+      const strokeSet = new Set(items.filter((i) => i.type === 'stroke').map((i) => i.id));
+
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      const expand = (x1: number, y1: number, x2: number, y2: number) => {
+        if (x1 < minX) minX = x1;
+        if (y1 < minY) minY = y1;
+        if (x2 > maxX) maxX = x2;
+        if (y2 > maxY) maxY = y2;
+      };
+
+      for (const s of state.content.strokes) {
+        if (strokeSet.has(s.id)) expand(s.bbox.minX, s.bbox.minY, s.bbox.maxX, s.bbox.maxY);
+      }
+      for (const sh of state.content.shapes ?? []) {
+        if (shapeSet.has(sh.id)) {
+          expand(
+            Math.min(sh.x, sh.x + sh.width),
+            Math.min(sh.y, sh.y + sh.height),
+            Math.max(sh.x, sh.x + sh.width),
+            Math.max(sh.y, sh.y + sh.height)
+          );
+        }
+      }
+      for (const a of state.content.arrows) {
+        if (arrowSet.has(a.id)) {
+          expand(
+            Math.min(a.from.x, a.to.x),
+            Math.min(a.from.y, a.to.y),
+            Math.max(a.from.x, a.to.x),
+            Math.max(a.from.y, a.to.y)
+          );
+        }
+      }
+      if (!Number.isFinite(minX)) return;
+
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+
+      commitContent(
+        (prev) => ({
+          ...prev,
+          strokes: prev.strokes.map((s) => {
+            if (!strokeSet.has(s.id)) return s;
+            const nextSize = clamp(s.size * factor, 0.5, 42);
+            const nextPts = s.points.map(
+              ([px, py, pr]) =>
+                [cx + (px - cx) * factor, cy + (py - cy) * factor, pr] as [
+                  number,
+                  number,
+                  number,
+                ]
+            );
+            let sMinX = Infinity;
+            let sMinY = Infinity;
+            let sMaxX = -Infinity;
+            let sMaxY = -Infinity;
+            for (const [px, py] of nextPts) {
+              if (px < sMinX) sMinX = px;
+              if (py < sMinY) sMinY = py;
+              if (px > sMaxX) sMaxX = px;
+              if (py > sMaxY) sMaxY = py;
+            }
+            const pad = Math.max(nextSize * 1.8, 4);
+            return {
+              ...s,
+              size: nextSize,
+              points: nextPts,
+              bbox: {
+                minX: sMinX - pad,
+                minY: sMinY - pad,
+                maxX: sMaxX + pad,
+                maxY: sMaxY + pad,
+              },
+            };
+          }),
+          shapes: (prev.shapes ?? []).map((sh) => {
+            if (!shapeSet.has(sh.id)) return sh;
+            return {
+              ...sh,
+              x: cx + (sh.x - cx) * factor,
+              y: cy + (sh.y - cy) * factor,
+              width: sh.width * factor,
+              height: sh.height * factor,
+            };
+          }),
+          arrows: prev.arrows.map((a) => {
+            if (!arrowSet.has(a.id)) return a;
+            return {
+              ...a,
+              from: {
+                x: cx + (a.from.x - cx) * factor,
+                y: cy + (a.from.y - cy) * factor,
+              },
+              to: {
+                x: cx + (a.to.x - cx) * factor,
+                y: cy + (a.to.y - cy) * factor,
+              },
+            };
+          }),
+        }),
+        recordHistory
       );
     },
     setPenColor: (penColor) => set({ penColor }),
