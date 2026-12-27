@@ -15,6 +15,14 @@ export const isSupabaseConfigured = Boolean(
     !supabaseKey.includes('your-publishable-key')
 );
 
+export const googleClientId = (
+  import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined
+)?.trim();
+
+export const isGoogleGsiConfigured = Boolean(
+  googleClientId && !googleClientId.includes('your-google-client-id')
+);
+
 export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(supabaseUrl!, supabaseKey!, {
       auth: {

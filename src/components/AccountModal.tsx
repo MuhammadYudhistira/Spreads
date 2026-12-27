@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Cloud,
@@ -7,6 +7,7 @@ import {
   LogOut,
   RefreshCw,
 } from 'lucide-react';
+import { googleClientId, isGoogleGsiConfigured } from '../lib/supabase';
 import { useAuthStore } from '../store/authStore';
 import { useBoardStore } from '../store/boardStore';
 import { StudioDialog } from './StudioDialog';
@@ -14,6 +15,78 @@ import { StudioDialog } from './StudioDialog';
 interface AccountModalProps {
   open: boolean;
   onClose: () => void;
+}
+
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        id?: {
+          initialize: (config: {
+            client_id: string;
+            nonce?: string;
+            callback: (response: { credential?: string }) => void;
+            use_fedcm_for_prompt?: boolean;
+          }) => void;
+          renderButton: (
+            parent: HTMLElement,
+            options: {
+              type?: 'standard' | 'icon';
+              theme?: 'outline' | 'filled_blue' | 'filled_black';
+              size?: 'large' | 'medium' | 'small';
+              text?: 'signin_with' | 'signup_with' | 'continue_with' | 'signin';
+              shape?: 'rectangular' | 'pill' | 'circle' | 'square';
+              width?: number;
+            }
+          ) => void;
+        };
+      };
+    };
+  }
+}
+
+let gsiLoadPromise: Promise<void> | null = null;
+
+function loadGoogleGsiScript(): Promise<void> {
+  if (window.google?.accounts?.id) return Promise.resolve();
+  if (gsiLoadPromise) return gsiLoadPromise;
+
+  gsiLoadPromise = new Promise<void>((resolve, reject) => {
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://accounts.google.com/gsi/client"]'
+    );
+    if (existing) {
+      existing.addEventListener('load', () => resolve(), { once: true });
+      existing.addEventListener('error', () => reject(new Error('Failed to load Google Sign-In')), {
+        once: true,
+      });
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.onload = () => resolve();
+    script.onerror = () => {
+      gsiLoadPromise = null;
+      reject(new Error('Failed to load Google Sign-In script'));
+    };
+    document.head.appendChild(script);
+  });
+
+  return gsiLoadPromise;
+}
+
+async function createNoncePair(): Promise<{ rawNonce: string; hashedNonce: string }> {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  const rawNonce = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  const encoded = new TextEncoder().encode(rawNonce);
+  const digest = await crypto.subtle.digest('SHA-256', encoded);
+  const hashedNonce = Array.from(new Uint8Array(digest), (b) =>
+    b.toString(16).padStart(2, '0')
+  ).join('');
+  return { rawNonce, hashedNonce };
 }
 
 const GoogleMark: React.FC = () => (
@@ -47,9 +120,71 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, onClose }) => 
   const syncError = useAuthStore((s) => s.syncError);
 
   const signInWithGoogle = useAuthStore((s) => s.signInWithGoogle);
+  const signInWithGoogleIdToken = useAuthStore((s) => s.signInWithGoogleIdToken);
   const signOut = useAuthStore((s) => s.signOut);
   const syncNow = useAuthStore((s) => s.syncNow);
   const pushToast = useBoardStore((s) => s.pushToast);
+
+  const gsiContainerRef = useRef<HTMLDivElement | null>(null);
+  const [gsiReady, setGsiReady] = useState(false);
+  const [gsiFailed, setGsiFailed] = useState(false);
+
+  // Mount direct Google Identity Services button (shows spreads.nuvrastudio.space instead of *.supabase.co!)
+  useEffect(() => {
+    if (!open || user || !configured || !isGoogleGsiConfigured || !googleClientId) {
+      setGsiReady(false);
+      return;
+    }
+
+    let cancelled = false;
+    setGsiFailed(false);
+
+    void (async () => {
+      try {
+        const [{ rawNonce, hashedNonce }] = await Promise.all([
+          createNoncePair(),
+          loadGoogleGsiScript(),
+        ]);
+        if (cancelled) return;
+
+        const gsi = window.google?.accounts?.id;
+        const container = gsiContainerRef.current;
+        if (!gsi || !container) return;
+
+        container.innerHTML = '';
+        gsi.initialize({
+          client_id: googleClientId,
+          nonce: hashedNonce,
+          use_fedcm_for_prompt: true,
+          callback: async (response) => {
+            if (!response.credential) return;
+            const ok = await signInWithGoogleIdToken(response.credential, rawNonce);
+            if (ok) {
+              pushToast('Signed in with Google', 'success');
+              onClose();
+            }
+          },
+        });
+
+        gsi.renderButton(container, {
+          type: 'standard',
+          theme: 'outline',
+          size: 'large',
+          text: 'continue_with',
+          shape: 'rectangular',
+          width: Math.min(388, container.clientWidth || 360),
+        });
+        setGsiReady(true);
+      } catch (err) {
+        console.warn('Google GSI button failed to load, falling back to redirect OAuth:', err);
+        if (!cancelled) setGsiFailed(true);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [configured, onClose, open, pushToast, signInWithGoogleIdToken, user]);
 
   const handleManualSync = async () => {
     const res = await syncNow();
@@ -75,6 +210,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, onClose }) => 
     user?.email ||
     'Account';
   const initial = displayName.charAt(0).toUpperCase();
+
+  const useDirectGsi = isGoogleGsiConfigured && !gsiFailed;
 
   return (
     <StudioDialog
@@ -190,19 +327,47 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, onClose }) => 
             </div>
           )}
 
-          <button
-            type="button"
-            disabled={signingIn}
-            onClick={() => void signInWithGoogle()}
-            className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-[8px] bg-white hover:bg-[#f3f4f0] border border-[#d8e0da] shadow-[0_1px_2px_rgba(25,40,33,0.06)] text-[13.5px] font-semibold text-[#192821] transition-colors disabled:opacity-50 cursor-pointer"
-          >
-            {signingIn ? (
-              <Loader2 className="w-4 h-4 animate-spin text-[#3b624f]" />
-            ) : (
-              <GoogleMark />
-            )}
-            {signingIn ? 'Redirecting to Google...' : 'Continue with Google'}
-          </button>
+          {useDirectGsi ? (
+            <div className="space-y-2.5">
+              <div className="relative min-h-[44px] flex items-center justify-center">
+                <div
+                  ref={gsiContainerRef}
+                  className="w-full flex justify-center"
+                />
+                {(!gsiReady || signingIn) && (
+                  <div className="absolute inset-0 flex items-center justify-center gap-2 rounded-[6px] bg-[#f9f8f4] border border-[#d8e0da] text-xs font-medium text-[#576a60]">
+                    <Loader2 className="w-4 h-4 animate-spin text-[#3b624f]" />
+                    {signingIn ? 'Signing in...' : 'Loading Google Sign-In...'}
+                  </div>
+                )}
+              </div>
+
+              <div className="text-center">
+                <button
+                  type="button"
+                  disabled={signingIn}
+                  onClick={() => void signInWithGoogle()}
+                  className="text-[11.5px] text-[#576a60] hover:text-[#192821] hover:underline cursor-pointer"
+                >
+                  Trouble with popup? Use redirect sign-in
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={signingIn}
+              onClick={() => void signInWithGoogle()}
+              className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-[8px] bg-white hover:bg-[#f3f4f0] border border-[#d8e0da] shadow-[0_1px_2px_rgba(25,40,33,0.06)] text-[13.5px] font-semibold text-[#192821] transition-colors disabled:opacity-50 cursor-pointer"
+            >
+              {signingIn ? (
+                <Loader2 className="w-4 h-4 animate-spin text-[#3b624f]" />
+              ) : (
+                <GoogleMark />
+              )}
+              {signingIn ? 'Redirecting to Google...' : 'Continue with Google'}
+            </button>
+          )}
 
           <p className="text-[12px] text-[#576a60] leading-relaxed">
             Spreads stays local-first: handwriting saves instantly to this device even
@@ -229,18 +394,13 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, onClose }) => 
             </li>
             <li>
               Enable <strong>Google</strong> in <em>Authentication → Providers</em>{' '}
-              and add your local URL (e.g.{' '}
-              <code className="px-1 py-0.5 rounded bg-[#f3f4f0]">
-                http://localhost:5173
-              </code>
-              ) to Redirect URLs.
+              and add your domain to Redirect URLs.
             </li>
             <li>
               Copy{' '}
               <code className="px-1 py-0.5 rounded bg-[#f3f4f0]">.env.example</code>{' '}
               to <code className="px-1 py-0.5 rounded bg-[#f3f4f0]">.env</code> with
-              your Supabase URL and anon key, then restart{' '}
-              <code className="px-1 py-0.5 rounded bg-[#f3f4f0]">npm run dev</code>.
+              your Supabase URL, publishable key, and optional Google Client ID.
             </li>
           </ol>
         </div>

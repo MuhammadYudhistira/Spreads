@@ -47,6 +47,7 @@ interface AuthState {
 
   initAuth: (onSynced?: () => Promise<void> | void) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
+  signInWithGoogleIdToken: (idToken: string, rawNonce: string) => Promise<boolean>;
   signOut: () => Promise<void>;
   syncNow: (silent?: boolean) => Promise<{ pulled: number; pushed: number } | null>;
   scheduleCloudPush: (doc: BoardDocument) => void;
@@ -210,6 +211,22 @@ export const useAuthStore = create<AuthState>((set, get) => {
       if (error) {
         set({ signingIn: false, syncError: error.message });
       }
+    },
+
+    signInWithGoogleIdToken: async (idToken: string, rawNonce: string) => {
+      if (!supabase) return false;
+      set({ signingIn: true, syncError: null });
+      const { error } = await supabase.auth.signInWithIdToken({
+        provider: 'google',
+        token: idToken,
+        nonce: rawNonce,
+      });
+      if (error) {
+        set({ signingIn: false, syncError: formatSyncError(error) });
+        return false;
+      }
+      set({ signingIn: false, syncError: null });
+      return true;
     },
 
     signOut: async () => {

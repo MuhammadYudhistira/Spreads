@@ -57,7 +57,7 @@ Spreads runs 100% locally in IndexedDB by default. To sync desks and PDFs across
 1. Create a free project at [supabase.com](https://supabase.com).
 2. Open the **SQL Editor** in Supabase and run [`supabase/schema.sql`](./supabase/schema.sql) (creates the RLS-protected `boards` table and private `pdfs` storage bucket).
 3. Go to **Authentication → Providers → Google**, enable it with your Google OAuth Client ID & Secret, and add your app URL (e.g. `http://localhost:5173`) under **Authentication → URL Configuration → Redirect URLs**.
-4. Copy `.env.example` to `.env` and fill in `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`, then restart `npm run dev`.
+4. Copy `.env.example` to `.env` and fill in `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, and optionally `VITE_GOOGLE_CLIENT_ID` (so Google Sign-In displays your own domain instead of `*.supabase.co`), then restart `npm run dev`.
 
 ---
 
