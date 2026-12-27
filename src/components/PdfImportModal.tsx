@@ -77,7 +77,7 @@ export const PdfImportModal: React.FC<PdfImportModalProps> = ({
 
   const [rawOcrText, setRawOcrText] = useState('');
   const [showRawOcr, setShowRawOcr] = useState(false);
-  const [ocrLang, setOcrLang] = useState<OcrLanguage>('kor+eng');
+  const [ocrLang, setOcrLang] = useState<OcrLanguage>('eng');
 
   const [splitMode, setSplitMode] = useState<SplitMode>('chunks');
   const [chunkSize, setChunkSize] = useState(5);

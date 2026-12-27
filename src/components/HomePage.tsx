@@ -27,11 +27,11 @@ interface HomePageProps {
 }
 
 const QUICK_SUBJECTS = [
-  'Korean study',
   'Calculus',
   'Physics',
   'Biology',
   'Computer science',
+  'History',
   'Exam review',
 ];
 
@@ -255,11 +255,11 @@ export const HomePage: React.FC<HomePageProps> = ({
           'radial-gradient(820px 380px at 86% -4%, rgba(122, 175, 145, 0.16), transparent 72%), radial-gradient(circle, rgba(25, 40, 33, 0.075) 1px, transparent 1px)',
         backgroundSize: '100% 100%, 24px 24px',
       }}
-      className="relative w-full h-full overflow-y-auto bg-[#f9f8f4] text-[#192821]"
+      className="relative w-full max-w-full h-full overflow-y-auto overflow-x-hidden touch-pan-y bg-[#f9f8f4] text-[#192821]"
     >
       {/* Modern Floating Frosted Studio Header */}
-      <div className="sticky top-0 z-20 pt-3.5 px-4 sm:px-6 pointer-events-none">
-        <header className="pointer-events-auto max-w-[1140px] mx-auto h-[58px] px-3.5 sm:px-4 rounded-[14px] bg-white/86 backdrop-blur-xl border border-[#d8e0da]/90 shadow-[0_6px_24px_rgba(25,40,33,0.06),0_1px_2px_rgba(25,40,33,0.04)] flex items-center justify-between gap-3">
+      <div className="sticky top-0 z-20 pt-3 sm:pt-3.5 px-3 sm:px-6 pointer-events-none">
+        <header className="pointer-events-auto max-w-[1140px] w-full min-w-0 mx-auto h-[54px] sm:h-[58px] px-2.5 sm:px-4 rounded-[14px] bg-white/86 backdrop-blur-xl border border-[#d8e0da]/90 shadow-[0_6px_24px_rgba(25,40,33,0.06),0_1px_2px_rgba(25,40,33,0.04)] flex items-center justify-between gap-2 sm:gap-3">
           {/* Brand */}
           <button
             type="button"
@@ -267,9 +267,10 @@ export const HomePage: React.FC<HomePageProps> = ({
               setQuery('');
               setFilter('all');
             }}
-            className="flex items-center pl-1 rounded-[8px] focus-visible:outline-2 focus-visible:outline-[#3b624f] cursor-pointer shrink-0"
+            className="flex items-center pl-0.5 sm:pl-1 rounded-[8px] focus-visible:outline-2 focus-visible:outline-[#3b624f] cursor-pointer shrink-0"
           >
-            <SpreadsLogo size={26} />
+            <SpreadsLogo size={22} className="sm:hidden" />
+            <SpreadsLogo size={26} className="hidden sm:inline-flex" />
           </button>
 
           {/* Center Command Search */}
@@ -304,7 +305,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               type="button"
               title="Restore a .spreads.json backup"
               onClick={() => restoreInputRef.current?.click()}
-              className="flex items-center gap-1.5 px-2.5 h-9 rounded-[9px] text-[#3f5248] hover:text-[#192821] hover:bg-[#f3f4f0] text-xs font-medium transition-colors cursor-pointer"
+              className="hidden sm:flex items-center gap-1.5 px-2.5 h-9 rounded-[9px] text-[#3f5248] hover:text-[#192821] hover:bg-[#f3f4f0] text-xs font-medium transition-colors cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
               <span className="hidden lg:inline">Restore</span>
@@ -319,10 +320,11 @@ export const HomePage: React.FC<HomePageProps> = ({
 
             <button
               type="button"
+              title="Open a PDF"
               onClick={() => quickPdfInputRef.current?.click()}
-              className="flex items-center gap-1.5 px-3 h-9 rounded-[9px] bg-[#ebf3ee] hover:bg-[#dcebe2] border border-[#c4dccd] text-[#2f5040] text-xs font-semibold transition-colors cursor-pointer"
+              className="hidden min-[360px]:flex items-center justify-center sm:justify-start gap-1.5 w-8 sm:w-auto sm:px-3 h-8 sm:h-9 rounded-[9px] bg-[#ebf3ee] hover:bg-[#dcebe2] border border-[#c4dccd] text-[#2f5040] text-xs font-semibold transition-colors cursor-pointer"
             >
-              <FileUp className="w-3.5 h-3.5" />
+              <FileUp className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">Open PDF</span>
             </button>
 
@@ -333,10 +335,12 @@ export const HomePage: React.FC<HomePageProps> = ({
                 setOpenPdfAfterCreate(false);
                 setCreateOpen(true);
               }}
-              className="flex items-center gap-1.5 px-3.5 h-9 rounded-[9px] bg-[#3b624f] hover:bg-[#2f5040] text-white text-xs font-semibold shadow-[0_1px_2px_rgba(25,40,33,0.18)] transition-colors cursor-pointer"
+              className="flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 h-8 sm:h-9 rounded-[9px] bg-[#3b624f] hover:bg-[#2f5040] text-white text-xs font-semibold shadow-[0_1px_2px_rgba(25,40,33,0.18)] transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>New desk</span>
+              <Plus className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                New<span className="hidden sm:inline"> desk</span>
+              </span>
             </button>
 
             <div className="w-px h-5 bg-[#e7ece8] mx-0.5 hidden sm:block" />
@@ -353,17 +357,17 @@ export const HomePage: React.FC<HomePageProps> = ({
                       : 'Cloud sync active'
                 }
                 onClick={() => setAccountOpen(true)}
-                className="relative flex items-center gap-1.5 pl-1 pr-2 h-9 rounded-[9px] hover:bg-[#f3f4f0] transition-colors cursor-pointer"
+                className="relative flex items-center gap-1.5 pl-0.5 pr-1.5 sm:pl-1 sm:pr-2 h-8 sm:h-9 rounded-[9px] hover:bg-[#f3f4f0] transition-colors cursor-pointer"
               >
                 {userAvatar ? (
                   <img
                     src={userAvatar}
                     alt="Account"
                     referrerPolicy="no-referrer"
-                    className="w-7 h-7 rounded-full border border-[#d8e0da] object-cover"
+                    className="w-6 h-6 sm:w-7 sm:h-7 rounded-full border border-[#d8e0da] object-cover"
                   />
                 ) : (
-                  <span className="w-7 h-7 rounded-full bg-[#3b624f] text-white text-xs font-semibold flex items-center justify-center">
+                  <span className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-[#3b624f] text-white text-xs font-semibold flex items-center justify-center">
                     {userInitial}
                   </span>
                 )}
@@ -383,10 +387,10 @@ export const HomePage: React.FC<HomePageProps> = ({
               <button
                 type="button"
                 onClick={() => setAccountOpen(true)}
-                className="flex items-center gap-1.5 px-2.5 h-9 rounded-[9px] border border-[#d8e0da] bg-white hover:bg-[#f3f4f0] text-[#192821] text-xs font-medium transition-colors cursor-pointer"
+                className="flex items-center gap-1 sm:gap-1.5 px-2.5 h-8 sm:h-9 rounded-[9px] border border-[#d8e0da] bg-white hover:bg-[#f3f4f0] text-[#192821] text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
               >
-                <Cloud className="w-3.5 h-3.5 text-[#3b624f]" />
-                <span className="hidden sm:inline">Sign in</span>
+                <Cloud className="w-3.5 h-3.5 text-[#3b624f] shrink-0" />
+                <span>Sign in</span>
               </button>
             )}
           </div>
@@ -406,11 +410,11 @@ export const HomePage: React.FC<HomePageProps> = ({
         className="hidden"
       />
 
-      <main className="max-w-[1140px] mx-auto px-4 sm:px-6 pt-8 pb-12 space-y-9">
+      <main className="max-w-[1140px] w-full mx-auto px-3 sm:px-6 pt-6 sm:pt-8 pb-12 space-y-8 sm:space-y-9">
         {/* Clean Editorial Studio Intro */}
         <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div>
-            <h1 className="font-editorial text-[34px] sm:text-[38px] font-medium leading-[1.1] tracking-[-0.02em] text-[#192821]">
+          <div className="min-w-0">
+            <h1 className="font-editorial text-[32px] sm:text-[38px] font-medium leading-[1.1] tracking-[-0.02em] text-[#192821]">
               Your study studio
             </h1>
             <p className="text-[13.5px] text-[#576a60] mt-1.5 leading-relaxed">
@@ -418,7 +422,7 @@ export const HomePage: React.FC<HomePageProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-[#576a60] tabular-nums shrink-0">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[#576a60] tabular-nums shrink-0">
             <span className="px-2.5 py-1 rounded-[7px] bg-white/85 border border-[#d8e0da]">
               {boardPreviews.length}{' '}
               {boardPreviews.length === 1 ? 'desk' : 'desks'}
@@ -499,10 +503,10 @@ export const HomePage: React.FC<HomePageProps> = ({
                 className="group grid grid-cols-1 lg:grid-cols-12 bg-white rounded-[12px] border border-[#d8e0da] hover:border-[#3b624f] shadow-[0_10px_32px_rgba(25,40,33,0.06)] hover:shadow-[0_16px_44px_rgba(59,98,79,0.10)] transition-all overflow-hidden cursor-pointer"
               >
                 {/* Live High-Res Miniature Whiteboard Canvas */}
-                <div className="lg:col-span-7 relative border-b lg:border-b-0 lg:border-r border-[#e7ece8]">
+                <div className="lg:col-span-7 min-w-0 relative border-b lg:border-b-0 lg:border-r border-[#e7ece8]">
                   <BoardPreview content={featuredBoard.content} variant="hero" />
 
-                  <div className="absolute top-3.5 left-3.5 flex items-center gap-2">
+                  <div className="absolute top-3.5 left-3.5 right-3.5 flex flex-wrap items-center gap-2">
                     <span className="px-2.5 py-1 rounded-[5px] bg-white/95 backdrop-blur-xs border border-[#d8e0da] text-[11px] font-semibold text-[#192821] shadow-2xs">
                       Continue studying
                     </span>
@@ -513,10 +517,10 @@ export const HomePage: React.FC<HomePageProps> = ({
                 </div>
 
                 {/* Editorial Desk Summary & Chapter Index */}
-                <div className="lg:col-span-5 p-6 sm:p-7 flex flex-col justify-between gap-5">
-                  <div className="space-y-4">
+                <div className="lg:col-span-5 min-w-0 p-5 sm:p-7 flex flex-col justify-between gap-5">
+                  <div className="space-y-4 min-w-0">
                     <div className="flex items-start justify-between gap-3">
-                      <h2 className="font-editorial text-[26px] sm:text-[28px] font-medium leading-[1.18] text-[#192821] group-hover:text-[#3b624f] transition-colors">
+                      <h2 className="font-editorial text-[24px] sm:text-[28px] font-medium leading-[1.18] text-[#192821] group-hover:text-[#3b624f] transition-colors break-words min-w-0">
                         {featuredBoard.title}
                       </h2>
                       <div
@@ -678,13 +682,13 @@ export const HomePage: React.FC<HomePageProps> = ({
                   )}
 
                   {boardPreviews.length >= 2 && (
-                    <div className="relative md:hidden">
+                    <div className="relative md:hidden w-full sm:w-auto">
                       <Search className="w-3.5 h-3.5 text-[#83948b] absolute left-2.5 top-1/2 -translate-y-1/2" />
                       <input
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
                         placeholder="Search desks"
-                        className="pl-8 pr-3 h-8 w-[180px] rounded-[7px] bg-white border border-[#d8e0da] text-xs text-[#192821] placeholder:text-[#83948b] focus:outline-none focus:border-[#3b624f]"
+                        className="pl-8 pr-3 h-8 w-full sm:w-[180px] rounded-[7px] bg-white border border-[#d8e0da] text-xs text-[#192821] placeholder:text-[#83948b] focus:outline-none focus:border-[#3b624f]"
                       />
                     </div>
                   )}
@@ -724,7 +728,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                           }
                         }}
                         onClick={() => openBoard(board.id)}
-                        className="group relative flex flex-col bg-white rounded-[10px] border border-[#d8e0da] hover:border-[#3b624f] shadow-[0_2px_10px_rgba(25,40,33,0.04)] hover:shadow-[0_12px_28px_rgba(25,40,33,0.09)] transition-all overflow-hidden cursor-pointer"
+                        className="group relative min-w-0 flex flex-col bg-white rounded-[10px] border border-[#d8e0da] hover:border-[#3b624f] shadow-[0_2px_10px_rgba(25,40,33,0.04)] hover:shadow-[0_12px_28px_rgba(25,40,33,0.09)] transition-all overflow-hidden cursor-pointer"
                       >
                         <div className="relative border-b border-[#e7ece8]">
                           <BoardPreview content={board.content} variant="card" />
@@ -903,7 +907,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               autoFocus
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="e.g. Sejong Korean 1"
+              placeholder="e.g. Calculus II, Biology 101"
               className="w-full px-3 py-2 rounded-[6px] bg-white border border-[#d8e0da] text-sm text-[#192821] placeholder:text-[#83948b] focus:outline-none focus:border-[#3b624f]"
             />
           </div>
