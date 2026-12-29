@@ -317,6 +317,9 @@ export const SummarizeChapterModal: React.FC<SummarizeChapterModalProps> = ({
                         {result.extractionMode === 'vision'
                           ? `Scanned vision (${result.pagesAnalyzed}p)`
                           : `Text extraction (${result.pagesAnalyzed}p)`}
+                        {result.usage?.totalTokens
+                          ? ` · ${result.usage.totalTokens.toLocaleString()} tokens`
+                          : ''}
                       </span>
                     </div>
 

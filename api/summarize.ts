@@ -19,6 +19,11 @@ interface ChapterCheatSheetResponse {
   summary: string;
   cards: CheatSheetCard[];
   modelUsed?: string;
+  usage?: {
+    promptTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+  };
 }
 
 const MAX_TEXT_CHARS = 36_000;
@@ -193,6 +198,71 @@ function parseJsonLoose(text: string): unknown {
   }
 }
 
+const EXCLUDED_MODEL_PARTS = [
+  'embedding',
+  'imagen',
+  'veo',
+  'tts',
+  'audio',
+  'image',
+  'live',
+  'robotics',
+  'computer-use',
+  'aqa',
+  'gemma',
+];
+
+function extractModelVersionScore(name: string): number {
+  const m = name.match(/gemini-(\d+(?:\.\d+)?)/i);
+  return m ? parseFloat(m[1]) : 0;
+}
+
+async function discoverFlashModels(apiKey: string): Promise<string[]> {
+  try {
+    const resp = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(
+        apiKey
+      )}&pageSize=100`
+    );
+    if (!resp.ok) return [];
+    const json = (await resp.json()) as {
+      models?: Array<{
+        name?: string;
+        supportedGenerationMethods?: string[];
+      }>;
+    };
+    const names = (json.models ?? [])
+      .filter((m) =>
+        Array.isArray(m.supportedGenerationMethods)
+          ? m.supportedGenerationMethods.includes('generateContent')
+          : false
+      )
+      .map((m) => (m.name ?? '').replace(/^models\//, ''))
+      .filter((name) => {
+        const lower = name.toLowerCase();
+        if (!lower.startsWith('gemini-') || !lower.includes('flash')) return false;
+        return !EXCLUDED_MODEL_PARTS.some((bad) => lower.includes(bad));
+      });
+
+    // Rank: highest Gemini version first, stable before preview/exp, flash before flash-lite
+    names.sort((a, b) => {
+      const aVer = extractModelVersionScore(a);
+      const bVer = extractModelVersionScore(b);
+      if (bVer !== aVer) return bVer - aVer;
+      const aPreview = /preview|exp|latest/i.test(a) ? 1 : 0;
+      const bPreview = /preview|exp|latest/i.test(b) ? 1 : 0;
+      if (aPreview !== bPreview) return aPreview - bPreview;
+      const aLite = /lite/i.test(a) ? 1 : 0;
+      const bLite = /lite/i.test(b) ? 1 : 0;
+      return aLite - bLite;
+    });
+
+    return names.slice(0, 6);
+  } catch {
+    return [];
+  }
+}
+
 export default async function handler(
   req: {
     method?: string;
@@ -279,17 +349,27 @@ export default async function handler(
   }
 
   const customModel = (process.env.GEMINI_MODEL || '').trim();
-  const candidateModels = [
+  const initialModels = [
     ...(customModel ? [customModel] : []),
+    'gemini-flash-latest',
     'gemini-2.5-flash',
     'gemini-2.5-flash-lite',
-    'gemini-2.0-flash',
+    'gemini-flash-lite-latest',
   ].filter((m, idx, arr) => arr.indexOf(m) === idx);
+
+  const triedModels = new Set<string>();
+  const queue = [...initialModels];
+  let discoveredOnce = false;
 
   let lastError = 'Gemini API request failed.';
   let lastStatus = 502;
+  let rateLimitError: string | null = null;
 
-  for (const model of candidateModels) {
+  while (queue.length > 0) {
+    const model = queue.shift()!;
+    if (triedModels.has(model)) continue;
+    triedModels.add(model);
+
     try {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
         model
@@ -314,18 +394,30 @@ export default async function handler(
       if (!geminiRes.ok) {
         const errPayload = await geminiRes.text();
         lastStatus = geminiRes.status;
-        lastError =
-          geminiRes.status === 429
-            ? 'Free Gemini daily/minute rate limit reached. Wait a minute and try again.'
-            : `AI request failed (${geminiRes.status}): ${errPayload.slice(0, 180)}`;
-        // Try fallback model on rate-limit, unavailable, or unsupported model errors
+        if (geminiRes.status === 429) {
+          rateLimitError =
+            'Free Gemini daily/minute rate limit reached. Wait a minute and try again.';
+          lastError = rateLimitError;
+        } else {
+          lastError = `AI request failed (${geminiRes.status}): ${errPayload.slice(0, 200)}`;
+        }
+
+        // If static model names are deprecated (404) or rate-limited (429/503), discover active Flash models live!
         if (
           geminiRes.status === 429 ||
           geminiRes.status === 404 ||
           geminiRes.status === 503
         ) {
+          if (queue.length === 0 && !discoveredOnce) {
+            discoveredOnce = true;
+            const discovered = await discoverFlashModels(apiKey);
+            for (const m of discovered) {
+              if (!triedModels.has(m)) queue.push(m);
+            }
+          }
           continue;
         }
+
         res.status(lastStatus).json({ error: lastError });
         return;
       }
@@ -334,6 +426,11 @@ export default async function handler(
         candidates?: Array<{
           content?: { parts?: Array<{ text?: string }> };
         }>;
+        usageMetadata?: {
+          promptTokenCount?: number;
+          candidatesTokenCount?: number;
+          totalTokenCount?: number;
+        };
       };
 
       const rawOutput =
@@ -353,15 +450,29 @@ export default async function handler(
         continue;
       }
 
+      const usage = data.usageMetadata
+        ? {
+            promptTokens: Number(data.usageMetadata.promptTokenCount ?? 0),
+            outputTokens: Number(data.usageMetadata.candidatesTokenCount ?? 0),
+            totalTokens: Number(data.usageMetadata.totalTokenCount ?? 0),
+          }
+        : undefined;
+
       res.status(200).json({
         ...parsed,
         modelUsed: model,
+        ...(usage ? { usage } : {}),
       });
       return;
     } catch (err) {
       lastError =
         err instanceof Error ? err.message : 'Unexpected error calling Gemini API.';
     }
+  }
+
+  if (rateLimitError) {
+    res.status(429).json({ error: rateLimitError });
+    return;
   }
 
   res.status(lastStatus === 429 ? 429 : 502).json({ error: lastError });

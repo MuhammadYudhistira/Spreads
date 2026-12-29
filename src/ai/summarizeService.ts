@@ -23,6 +23,11 @@ export interface ChapterCheatSheetResult {
   summary: string;
   cards: CheatSheetCard[];
   modelUsed?: string;
+  usage?: {
+    promptTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+  };
   extractionMode: 'text' | 'vision';
   pagesAnalyzed: number;
 }
@@ -201,6 +206,11 @@ export async function generateChapterCheatSheet(params: {
     summary?: string;
     cards?: CheatSheetCard[];
     modelUsed?: string;
+    usage?: {
+      promptTokens: number;
+      outputTokens: number;
+      totalTokens: number;
+    };
   };
 
   if (!res.ok) {
@@ -212,6 +222,7 @@ export async function generateChapterCheatSheet(params: {
     summary: payload.summary || '',
     cards: payload.cards ?? [],
     modelUsed: payload.modelUsed,
+    usage: payload.usage,
     extractionMode,
     pagesAnalyzed,
   };
