@@ -132,6 +132,31 @@ export function resetFailedPdfLoads(pdfId?: string): void {
   }
 }
 
+/**
+ * Clears all in-memory PDF documents, rendered page bitmaps, and status caches
+ * (called on sign-out or account switch so previous account data never lingers).
+ */
+export function clearAllPdfCaches(): void {
+  for (const docPromise of pdfDocCache.values()) {
+    void docPromise.then((doc) => doc?.destroy()).catch(() => {});
+  }
+  pdfDocCache.clear();
+  for (const entry of renderCache.values()) {
+    if ('close' in entry.image && typeof entry.image.close === 'function') {
+      entry.image.close();
+    }
+  }
+  renderCache.clear();
+  inFlightRenders.clear();
+  pendingQueue = [];
+  hydratedThumbs.clear();
+  savedThumbs.clear();
+  pdfStatusMap.clear();
+  for (const listener of pdfStatusListeners) {
+    listener();
+  }
+}
+
 interface CachedRender {
   image: RenderableImage;
   scale: number;

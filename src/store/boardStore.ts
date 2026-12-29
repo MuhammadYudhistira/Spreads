@@ -22,7 +22,8 @@ import {
   type ToolType,
 } from '../types/board';
 import { storageRepo } from '../storage/indexedDbRepo';
-import { prewarmPdfDocuments } from '../pdf/pdfService';
+import { clearCloudSyncMemoryCache } from '../storage/cloudSync';
+import { clearAllPdfCaches, prewarmPdfDocuments } from '../pdf/pdfService';
 import { useAuthStore } from './authStore';
 import { clamp, createId } from '../utils/geometry';
 
@@ -80,6 +81,7 @@ interface BoardState {
   init: () => Promise<void>;
   refreshBoardPreviews: () => Promise<void>;
   reloadAfterCloudSync: () => Promise<void>;
+  resetLocalWorkspace: () => Promise<void>;
   goHome: () => Promise<void>;
   openBoard: (boardId: string) => Promise<void>;
   openSharedBoard: (doc: BoardDocument, ownerId: string) => void;
@@ -357,14 +359,18 @@ export const useBoardStore = create<BoardState>((set, get) => {
     },
 
     reloadAfterCloudSync: async () => {
-      const boardPreviews = await storageRepo.listBoardsWithContent();
+      let boardPreviews = await storageRepo.listBoardsWithContent();
+      if (boardPreviews.length === 0) {
+        await storageRepo.createBoard('My First Desk');
+        boardPreviews = await storageRepo.listBoardsWithContent();
+      }
       const boards = boardPreviews.map(({ content: _c, ...meta }) => meta);
       const state = get();
 
       if (state.view === 'board' && state.activeBoardId) {
         const updatedActive = boardPreviews.find((b) => b.id === state.activeBoardId);
         if (!updatedActive) {
-          // Board was deleted on another device
+          // Board was deleted or workspace switched to another account
           set({
             boards,
             boardPreviews,
@@ -372,7 +378,6 @@ export const useBoardStore = create<BoardState>((set, get) => {
             activeBoardId: boardPreviews[0]?.id ?? null,
             selectedItems: [],
           });
-          get().pushToast('This desk was deleted on another device.', 'info');
           return;
         }
         if (updatedActive.updatedAt > state.updatedAt + 500) {
@@ -388,7 +393,66 @@ export const useBoardStore = create<BoardState>((set, get) => {
         }
       }
 
+      const activeStillExists = boardPreviews.some(
+        (b) => b.id === state.activeBoardId
+      );
+      if (!activeStillExists && boardPreviews[0]) {
+        const first = boardPreviews[0];
+        set({
+          boards,
+          boardPreviews,
+          activeBoardId: first.id,
+          title: first.title,
+          createdAt: first.createdAt,
+          updatedAt: first.updatedAt,
+          camera: first.camera,
+          content: first.content,
+          past: [],
+          future: [],
+          selectedItems: [],
+        });
+        return;
+      }
+
       set({ boards, boardPreviews });
+    },
+
+    resetLocalWorkspace: async () => {
+      if (contentSaveTimer) {
+        clearTimeout(contentSaveTimer);
+        contentSaveTimer = null;
+      }
+      if (metaSaveTimer) {
+        clearTimeout(metaSaveTimer);
+        metaSaveTimer = null;
+      }
+
+      clearAllPdfCaches();
+      clearCloudSyncMemoryCache();
+      await storageRepo.clearAllData();
+      const fresh = await storageRepo.createBoard('My First Desk');
+      const boardPreviews = await storageRepo.listBoardsWithContent();
+      const boards = boardPreviews.map(({ content: _c, ...meta }) => meta);
+
+      set({
+        view: 'home',
+        boards,
+        boardPreviews,
+        activeBoardId: fresh.id,
+        title: fresh.title,
+        createdAt: fresh.createdAt,
+        updatedAt: fresh.updatedAt,
+        isPublic: false,
+        shareToken: null,
+        sharedOwnerId: null,
+        reviewMode: false,
+        camera: fresh.camera,
+        content: fresh.content,
+        past: [],
+        future: [],
+        selectedItems: [],
+        saveStatus: 'saved',
+      });
     },
 
     goHome: async () => {

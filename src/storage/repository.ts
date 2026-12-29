@@ -37,4 +37,5 @@ export interface StorageRepository {
 
   exportBoardBundle(boardId: string): Promise<BoardExportBundle>;
   importBoardBundle(bundle: BoardExportBundle): Promise<BoardDocument>;
+  clearAllData(): Promise<void>;
 }

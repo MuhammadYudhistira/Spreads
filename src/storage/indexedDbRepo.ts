@@ -309,6 +309,22 @@ export class IndexedDbRepository implements StorageRepository {
 
     return doc;
   }
+
+  async clearAllData(): Promise<void> {
+    await db.transaction(
+      'rw',
+      db.boards,
+      db.boardContents,
+      db.pdfBlobs,
+      db.pdfThumbnails,
+      async () => {
+        await db.boards.clear();
+        await db.boardContents.clear();
+        await db.pdfBlobs.clear();
+        await db.pdfThumbnails.clear();
+      }
+    );
+  }
 }
 
 export const storageRepo: StorageRepository = new IndexedDbRepository();

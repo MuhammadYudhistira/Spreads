@@ -24,6 +24,7 @@ import { ToastBar } from './components/ToastBar';
 export const App: React.FC = () => {
   const init = useBoardStore((s) => s.init);
   const reloadAfterCloudSync = useBoardStore((s) => s.reloadAfterCloudSync);
+  const resetLocalWorkspace = useBoardStore((s) => s.resetLocalWorkspace);
   const initialized = useBoardStore((s) => s.initialized);
   const view = useBoardStore((s) => s.view);
   const openBoard = useBoardStore((s) => s.openBoard);
@@ -55,7 +56,10 @@ export const App: React.FC = () => {
     });
 
     void init().then(async () => {
-      void initAuth(() => reloadAfterCloudSync());
+      void initAuth(
+        () => reloadAfterCloudSync(),
+        () => resetLocalWorkspace()
+      );
 
       if (shareToken) {
         setLoadingShared(true);
@@ -90,6 +94,7 @@ export const App: React.FC = () => {
     openSharedBoard,
     pushToast,
     reloadAfterCloudSync,
+    resetLocalWorkspace,
     setSidebarOpen,
   ]);
 

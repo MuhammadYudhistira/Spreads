@@ -46,6 +46,12 @@ export function setCloudSyncWarningHandler(
   cloudWarningHandler = handler;
 }
 
+export function clearCloudSyncMemoryCache(): void {
+  uploadedPdfKeys.clear();
+  warnedPdfUploads.clear();
+  inFlightPdfDownloads.clear();
+}
+
 function isBoardEmptyStarter(doc: BoardDocument): boolean {
   const c = doc.content;
   const isEmpty =

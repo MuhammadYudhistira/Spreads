@@ -3,21 +3,47 @@ import type { RealtimeChannel, User } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   applyRealtimeBoardEvent,
+  clearCloudSyncMemoryCache,
   deleteBoardFromCloud,
   pushBoardToCloud,
   syncAllBoardsWithCloud,
   type RemoteBoardRow,
 } from '../storage/cloudSync';
-import { resetFailedPdfLoads } from '../pdf/pdfService';
+import { storageRepo } from '../storage/indexedDbRepo';
+import { clearAllPdfCaches, resetFailedPdfLoads } from '../pdf/pdfService';
 import type { BoardDocument } from '../types/board';
 
 export type SyncState = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
 
+const LAST_SYNCED_USER_KEY = 'spreads_last_auth_user_id';
+
 let authSubscribed = false;
 let cloudPushTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingPushDoc: BoardDocument | null = null;
 let onSyncedCallback: (() => Promise<void> | void) | null = null;
+let onResetLocalCallback: (() => Promise<void> | void) | null = null;
 let realtimeChannel: RealtimeChannel | null = null;
 let realtimeUserId: string | null = null;
+
+function readLastSyncedUserId(): string | null {
+  try {
+    return typeof localStorage !== 'undefined'
+      ? localStorage.getItem(LAST_SYNCED_USER_KEY)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLastSyncedUserId(userId: string | null): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (userId) localStorage.setItem(LAST_SYNCED_USER_KEY, userId);
+    else localStorage.removeItem(LAST_SYNCED_USER_KEY);
+  } catch {
+    // Ignore storage quota / private mode issues
+  }
+}
 
 function formatSyncError(err: unknown): string {
   if (err instanceof Error && err.message) return err.message;
@@ -46,7 +72,10 @@ interface AuthState {
   lastSyncedAt: number | null;
   syncError: string | null;
 
-  initAuth: (onSynced?: () => Promise<void> | void) => Promise<void>;
+  initAuth: (
+    onSynced?: () => Promise<void> | void,
+    onResetLocal?: () => Promise<void> | void
+  ) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
   signInWithGoogleIdToken: (idToken: string, rawNonce: string) => Promise<boolean>;
   signOut: () => Promise<void>;
@@ -115,9 +144,12 @@ export const useAuthStore = create<AuthState>((set, get) => {
     lastSyncedAt: null,
     syncError: null,
 
-    initAuth: async (onSynced) => {
+    initAuth: async (onSynced, onResetLocal) => {
       if (onSynced) {
         onSyncedCallback = onSynced;
+      }
+      if (onResetLocal) {
+        onResetLocalCallback = onResetLocal;
       }
 
       if (!supabase) {
@@ -235,12 +267,41 @@ export const useAuthStore = create<AuthState>((set, get) => {
 
     signOut: async () => {
       if (!supabase) return;
+      const currentUser = get().user;
       if (cloudPushTimer) {
         clearTimeout(cloudPushTimer);
         cloudPushTimer = null;
       }
+      // Flush any last unsaved edit to the outgoing account's cloud before clearing local storage
+      if (
+        currentUser &&
+        pendingPushDoc &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
+        const docToFlush = pendingPushDoc;
+        pendingPushDoc = null;
+        try {
+          await pushBoardToCloud(currentUser.id, docToFlush);
+        } catch (err) {
+          console.warn('Could not flush final edit before sign out:', err);
+        }
+      } else {
+        pendingPushDoc = null;
+      }
+
       stopRealtime();
       await supabase.auth.signOut();
+      writeLastSyncedUserId(null);
+
+      // Clear local IndexedDB & PDF caches so the next account starts completely isolated
+      if (onResetLocalCallback) {
+        await onResetLocalCallback();
+      } else {
+        clearAllPdfCaches();
+        clearCloudSyncMemoryCache();
+        await storageRepo.clearAllData();
+      }
+
       set({
         user: null,
         syncState: 'idle',
@@ -261,6 +322,16 @@ export const useAuthStore = create<AuthState>((set, get) => {
 
       set({ syncState: 'syncing', syncError: null });
       try {
+        // Safety net: if a different Google account signed in without a clean sign-out,
+        // wipe the previous account's local desks & PDFs before syncing so nothing leaks across accounts.
+        const prevUserId = readLastSyncedUserId();
+        if (prevUserId && prevUserId !== user.id) {
+          clearAllPdfCaches();
+          clearCloudSyncMemoryCache();
+          await storageRepo.clearAllData();
+        }
+        writeLastSyncedUserId(user.id);
+
         const result = await syncAllBoardsWithCloud(user.id);
         if (onSyncedCallback) {
           await onSyncedCallback();
@@ -287,10 +358,12 @@ export const useAuthStore = create<AuthState>((set, get) => {
         return;
       }
 
+      pendingPushDoc = doc;
       set({ syncState: 'syncing' });
       if (cloudPushTimer) clearTimeout(cloudPushTimer);
       cloudPushTimer = setTimeout(async () => {
         cloudPushTimer = null;
+        pendingPushDoc = null;
         const currentUser = get().user;
         if (!currentUser) return;
         try {
@@ -315,6 +388,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
         clearTimeout(cloudPushTimer);
         cloudPushTimer = null;
       }
+      pendingPushDoc = null;
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         set({ syncState: 'offline' });
         return;

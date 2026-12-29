@@ -197,7 +197,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, onClose }) => 
 
   const handleSignOut = async () => {
     await signOut();
-    pushToast('Signed out. Your local desks remain on this device.', 'info');
+    pushToast('Signed out. Your synced desks remain safely in your cloud account.', 'info');
     onClose();
   };
 
