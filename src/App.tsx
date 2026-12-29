@@ -14,7 +14,9 @@ import { ChapterSidebar } from './components/ChapterSidebar';
 import { PdfImportModal } from './components/PdfImportModal';
 import { ExportModal } from './components/ExportModal';
 import { ShareModal } from './components/ShareModal';
+import { SummarizeChapterModal } from './components/SummarizeChapterModal';
 import { SharedDeskBanner } from './components/SharedDeskBanner';
+import type { ChapterFrame } from './types/board';
 import { MobileReviewBar } from './components/MobileReviewBar';
 import { ZoomControls } from './components/ZoomControls';
 import { ToastBar } from './components/ToastBar';
@@ -36,6 +38,8 @@ export const App: React.FC = () => {
   const [pdfModalOpen, setPdfModalOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [chapterToSummarize, setChapterToSummarize] =
+    useState<ChapterFrame | null>(null);
   const [droppedFile, setDroppedFile] = useState<File | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [loadingShared, setLoadingShared] = useState(false);
@@ -169,6 +173,7 @@ export const App: React.FC = () => {
           setDroppedFile(null);
           setPdfModalOpen(true);
         }}
+        onSummarizeChapter={(ch) => setChapterToSummarize(ch)}
       />
 
       {view === 'shared' ? (
@@ -190,6 +195,7 @@ export const App: React.FC = () => {
         }}
         onOpenExport={() => setExportModalOpen(true)}
         onOpenShare={() => setShareModalOpen(true)}
+        onSummarizeChapter={(ch) => setChapterToSummarize(ch)}
         onExitShared={handleExitShared}
       />
 
@@ -215,6 +221,10 @@ export const App: React.FC = () => {
           <ShareModal
             open={shareModalOpen}
             onClose={() => setShareModalOpen(false)}
+          />
+          <SummarizeChapterModal
+            chapter={chapterToSummarize}
+            onClose={() => setChapterToSummarize(null)}
           />
         </>
       )}

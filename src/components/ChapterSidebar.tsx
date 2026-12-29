@@ -14,6 +14,7 @@ import {
   Pencil,
   RefreshCw,
   Share2,
+  Sparkles,
 } from 'lucide-react';
 import { useBoardStore } from '../store/boardStore';
 import { useAuthStore } from '../store/authStore';
@@ -34,6 +35,7 @@ interface ChapterSidebarProps {
   onOpenPdfImport: () => void;
   onOpenExport: () => void;
   onOpenShare: () => void;
+  onSummarizeChapter?: (chapter: ChapterFrame) => void;
   onExitShared?: () => void;
 }
 
@@ -42,6 +44,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
   onOpenPdfImport,
   onOpenExport,
   onOpenShare,
+  onSummarizeChapter,
   onExitShared,
 }) => {
   const sidebarOpen = useBoardStore((s) => s.sidebarOpen);
@@ -373,27 +376,49 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
           </div>
         ) : (
           <div className="space-y-0.5">
-            {content.chapters.map((ch) => (
-              <button
-                key={ch.id}
-                type="button"
-                onClick={() => jumpToChapter(ch)}
-                className="w-full flex items-center gap-2.5 pl-2 pr-2.5 py-2 rounded-[6px] hover:bg-[#f3f4f0] text-left transition-colors group cursor-pointer"
-              >
-                <span
-                  style={{ backgroundColor: ch.color }}
-                  className="w-[3px] h-5 rounded-xs shrink-0"
-                />
-                <span className="flex-1 min-w-0 text-[13px] font-medium text-[#1f3128] group-hover:text-[#192821] truncate">
-                  {ch.title}
-                </span>
-                {ch.pageStart && ch.pageEnd ? (
-                  <span className="text-[11px] text-[#83948b] tabular-nums shrink-0">
-                    {ch.pageStart}–{ch.pageEnd}
-                  </span>
-                ) : null}
-              </button>
-            ))}
+            {content.chapters.map((ch) => {
+              const hasPages = content.pages.some((p) => p.chapterId === ch.id);
+              return (
+                <div
+                  key={ch.id}
+                  className="flex items-center gap-1 rounded-[6px] hover:bg-[#f3f4f0] transition-colors group"
+                >
+                  <button
+                    type="button"
+                    onClick={() => jumpToChapter(ch)}
+                    className="flex-1 min-w-0 flex items-center gap-2.5 pl-2 pr-1.5 py-2 text-left cursor-pointer"
+                  >
+                    <span
+                      style={{ backgroundColor: ch.color }}
+                      className="w-[3px] h-5 rounded-xs shrink-0"
+                    />
+                    <span className="flex-1 min-w-0 text-[13px] font-medium text-[#1f3128] group-hover:text-[#192821] truncate">
+                      {ch.title}
+                    </span>
+                    {ch.pageStart && ch.pageEnd ? (
+                      <span className="text-[11px] text-[#83948b] tabular-nums shrink-0">
+                        {ch.pageStart}–{ch.pageEnd}
+                      </span>
+                    ) : null}
+                  </button>
+                  {!isSharedView && hasPages && onSummarizeChapter && (
+                    <button
+                      type="button"
+                      title="Generate AI chapter cheat sheet"
+                      onClick={() => {
+                        onSummarizeChapter(ch);
+                        if (window.innerWidth < 768) {
+                          setSidebarOpen(false);
+                        }
+                      }}
+                      className="mr-1.5 p-1.5 rounded-[5px] text-[#576a60] opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:opacity-100 hover:bg-[#ebf3ee] hover:text-[#2f5040] transition-all cursor-pointer shrink-0"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
 

@@ -157,6 +157,10 @@ interface BoardState {
     initialText?: string,
     variant?: 'sticky' | 'text'
   ) => string;
+  addNotesBatch: (
+    notes: TextNote[],
+    chapterSizePatch?: { id: string; width: number; height: number }
+  ) => void;
   updateNote: (
     id: string,
     patch: Partial<
@@ -1169,6 +1173,25 @@ export const useBoardStore = create<BoardState>((set, get) => {
         notes: [...prev.notes, note],
       }));
       return id;
+    },
+
+    addNotesBatch: (notes, chapterSizePatch) => {
+      if (notes.length === 0) return;
+      commitContent((prev) => ({
+        ...prev,
+        notes: [...prev.notes, ...notes],
+        chapters: chapterSizePatch
+          ? prev.chapters.map((c) =>
+              c.id === chapterSizePatch.id
+                ? {
+                    ...c,
+                    width: Math.max(c.width, chapterSizePatch.width),
+                    height: Math.max(c.height, chapterSizePatch.height),
+                  }
+                : c
+            )
+          : prev.chapters,
+      }));
     },
 
     updateNote: (id, patch, recordHistory = false) => {

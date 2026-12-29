@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { GripVertical, Maximize2, Pencil, Trash2 } from 'lucide-react';
+import { GripVertical, Maximize2, Pencil, Sparkles, Trash2 } from 'lucide-react';
 import { useBoardStore } from '../store/boardStore';
 import {
   arrowHitsPoint,
@@ -45,11 +45,13 @@ import { SpreadsLogo } from './SpreadsLogo';
 interface WhiteboardCanvasProps {
   onViewportSizeChange?: (size: { width: number; height: number }) => void;
   onRequestPdfImport?: () => void;
+  onSummarizeChapter?: (chapter: ChapterFrame) => void;
 }
 
 export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
   onViewportSizeChange,
   onRequestPdfImport,
+  onSummarizeChapter,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -2098,6 +2100,18 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
 
                 {!isReadOnly && (
                   <>
+                    {onSummarizeChapter &&
+                      content.pages.some((p) => p.chapterId === ch.id) && (
+                        <button
+                          type="button"
+                          title="Generate AI chapter cheat sheet"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={() => onSummarizeChapter(ch)}
+                          className="p-0.5 text-[#3b624f] hover:text-[#192821] hover:bg-[#ebf3ee] rounded transition-colors cursor-pointer"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     <button
                       type="button"
                       title="Rename chapter"
