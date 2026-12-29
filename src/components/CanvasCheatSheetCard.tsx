@@ -1,6 +1,5 @@
 import React, { useRef } from 'react';
 import {
-  BookMarked,
   ChevronDown,
   ChevronUp,
   GripVertical,
@@ -123,32 +122,28 @@ export const CanvasCheatSheetCard: React.FC<CanvasCheatSheetCardProps> = ({
         transformOrigin: 'top left',
         width,
       }}
-      className={`absolute top-0 left-0 rounded-[8px] bg-white border border-[#d5dfd8] shadow-[0_6px_22px_rgba(25,40,33,0.08)] overflow-hidden transition-colors ${
+      className={`absolute top-0 left-0 rounded-[10px] bg-white border border-[#dfe6e1] shadow-[0_4px_18px_rgba(25,40,33,0.06)] overflow-hidden transition-colors ${
         interactive ? 'pointer-events-auto' : 'pointer-events-none'
       }`}
     >
-      {/* Top chapter-colored index bar */}
-      <div style={{ backgroundColor: chapter.color }} className="h-[3px] w-full" />
-
-      {/* Reference Sheet Header */}
+      {/* Editorial Reference Sheet Header */}
       <div
         onPointerDown={handleDragDown}
         onPointerMove={handleDragMove}
         onPointerUp={handleDragEnd}
         onPointerCancel={handleDragEnd}
-        className={`flex items-center justify-between gap-2 px-3 py-2 bg-[#f9f8f4] border-b border-[#e7ece8] ${
-          !isReadOnly && interactive ? 'cursor-grab active:cursor-grabbing' : ''
-        }`}
+        className={`flex items-center justify-between gap-2 px-4 pt-3 pb-2.5 bg-white ${
+          sheet.collapsed ? '' : 'border-b border-[#192821]/80'
+        } ${!isReadOnly && interactive ? 'cursor-grab active:cursor-grabbing' : ''}`}
       >
-        <div className="flex items-center gap-1.5 min-w-0">
+        <div className="flex items-baseline gap-2 min-w-0">
           {!isReadOnly && (
-            <GripVertical className="w-3.5 h-3.5 text-[#98a89f] shrink-0" />
+            <GripVertical className="w-3.5 h-3.5 text-[#a4b2aa] self-center shrink-0 -ml-1" />
           )}
-          <BookMarked className="w-3.5 h-3.5 text-[#3b624f] shrink-0" />
-          <span className="font-editorial text-[15px] font-medium text-[#192821] truncate">
+          <span className="font-editorial text-[18px] font-medium text-[#192821] leading-none truncate">
             Cheat sheet
           </span>
-          <span className="px-1.5 py-0.5 rounded bg-[#ebf3ee] text-[10px] font-semibold text-[#2f5040] truncate max-w-[115px]">
+          <span className="text-[11px] font-medium text-[#6c7e74] truncate">
             {sheet.subject}
           </span>
         </div>
@@ -162,7 +157,7 @@ export const CanvasCheatSheetCard: React.FC<CanvasCheatSheetCardProps> = ({
               e.stopPropagation();
               onOpenReader();
             }}
-            className="pointer-events-auto p-1 rounded-[5px] text-[#576a60] hover:text-[#192821] hover:bg-[#e7ece8]/80 transition-colors cursor-pointer"
+            className="pointer-events-auto p-1 rounded-[5px] text-[#576a60] hover:text-[#192821] hover:bg-[#f3f4f0] transition-colors cursor-pointer"
           >
             <Maximize2 className="w-3.5 h-3.5" />
           </button>
@@ -174,7 +169,7 @@ export const CanvasCheatSheetCard: React.FC<CanvasCheatSheetCardProps> = ({
               e.stopPropagation();
               onToggleCollapsed();
             }}
-            className="pointer-events-auto p-1 rounded-[5px] text-[#576a60] hover:text-[#192821] hover:bg-[#e7ece8]/80 transition-colors cursor-pointer"
+            className="pointer-events-auto p-1 rounded-[5px] text-[#576a60] hover:text-[#192821] hover:bg-[#f3f4f0] transition-colors cursor-pointer"
           >
             {sheet.collapsed ? (
               <ChevronDown className="w-3.5 h-3.5" />
@@ -187,9 +182,9 @@ export const CanvasCheatSheetCard: React.FC<CanvasCheatSheetCardProps> = ({
 
       {/* Reference Sheet Content */}
       {!sheet.collapsed && (
-        <div className="px-3.5 py-3 space-y-3 bg-white">
+        <div className="px-4 py-3.5 space-y-3.5 bg-white">
           {sheet.summary && (
-            <p className="text-[11.5px] text-[#576a60] leading-relaxed border-b border-[#edf1ee] pb-2.5">
+            <p className="text-[11.5px] text-[#576a60] leading-relaxed">
               {sheet.summary}
             </p>
           )}
@@ -197,9 +192,9 @@ export const CanvasCheatSheetCard: React.FC<CanvasCheatSheetCardProps> = ({
           <CheatSheetBlocksView blocks={sheet.blocks} compact />
 
           {sheet.pageRangeLabel && (
-            <div className="pt-2 border-t border-[#edf1ee] flex items-center justify-between text-[10.5px] text-[#83948b]">
+            <div className="pt-2.5 border-t border-[#edf1ee] flex items-center justify-between text-[10.5px] text-[#8a9b92]">
               <span>Covers {sheet.pageRangeLabel}</span>
-              <span>Click expand for self-quiz</span>
+              <span>Expand for self-quiz</span>
             </div>
           )}
         </div>

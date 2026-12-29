@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, BookOpen, Calculator, Table2, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import type { CheatSheetBlock } from '../types/board';
 
 interface CheatSheetBlocksViewProps {
@@ -11,13 +11,6 @@ interface CheatSheetBlocksViewProps {
   editable?: boolean;
   onDeleteBlock?: (blockId: string) => void;
 }
-
-const BLOCK_ICON: Record<CheatSheetBlock['kind'], React.ReactNode> = {
-  formula: <Calculator className="w-3.5 h-3.5 text-[#3b624f]" />,
-  table: <Table2 className="w-3.5 h-3.5 text-[#3b624f]" />,
-  bullets: <BookOpen className="w-3.5 h-3.5 text-[#3b624f]" />,
-  callout: <AlertTriangle className="w-3.5 h-3.5 text-[#b4691e]" />,
-};
 
 export const CheatSheetBlocksView: React.FC<CheatSheetBlocksViewProps> = ({
   blocks,
@@ -31,221 +24,302 @@ export const CheatSheetBlocksView: React.FC<CheatSheetBlocksViewProps> = ({
   const isMasked = (key: string) => quizMode && !revealedKeys?.has(key);
 
   return (
-    <div className={compact ? 'space-y-3.5' : 'space-y-5'}>
-      {blocks.map((block) => (
-        <section key={block.id} className="group/block">
-          {/* Section heading */}
-          <div className="flex items-center justify-between gap-2 mb-2">
-            <div className="flex items-center gap-1.5 min-w-0">
-              {BLOCK_ICON[block.kind]}
-              <h3
-                className={`font-semibold text-[#192821] truncate ${
-                  compact ? 'text-[12.5px]' : 'text-[13.5px]'
+    <div className={compact ? 'space-y-4' : 'space-y-5'}>
+      {blocks.map((block, blockIdx) => {
+        const isCallout = block.kind === 'callout';
+
+        return (
+          <section
+            key={block.id}
+            className={`group/block ${
+              isCallout
+                ? 'pt-3 border-t border-dashed border-[#d9c4a3]'
+                : blockIdx > 0
+                  ? 'pt-3.5 border-t border-[#e9eeea]'
+                  : ''
+            }`}
+          >
+            {/* 1. Formula / Grammar Pattern — Borderless Soft Tile (#3) */}
+            {block.kind === 'formula' && (
+              <div
+                className={`rounded-[10px] bg-[#f4f6f4] ${
+                  compact ? 'px-3.5 py-3' : 'px-4 py-3.5'
                 }`}
               >
-                {block.title}
-              </h3>
-            </div>
-            {editable && onDeleteBlock && (
-              <button
-                type="button"
-                title="Remove section"
-                onClick={() => onDeleteBlock(block.id)}
-                className="p-1 rounded text-[#83948b] hover:text-rose-600 hover:bg-rose-50 opacity-70 sm:opacity-0 sm:group-hover/block:opacity-100 transition-opacity cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          {/* 1. Formula / Grammar Pattern Plate */}
-          {block.kind === 'formula' && (
-            <div className={compact ? 'space-y-2' : 'space-y-2.5'}>
-              {block.items.map((item, idx) => {
-                const key = `${block.id}:f:${idx}`;
-                const masked = isMasked(key);
-                return (
-                  <div
-                    key={key}
-                    onClick={() => {
-                      if (quizMode && onToggleReveal) onToggleReveal(key);
-                    }}
-                    className={`rounded-[6px] border border-[#dce6df] border-l-[3px] border-l-[#3b624f] bg-[#f5f9f6] ${
-                      compact ? 'px-2.5 py-2' : 'px-3.5 py-2.5'
-                    } ${quizMode ? 'cursor-pointer hover:border-[#3b624f]/70 transition-colors' : ''}`}
+                <div className="flex items-center justify-between gap-2 mb-2.5">
+                  <h3
+                    className={`font-semibold text-[#576a60] truncate ${
+                      compact ? 'text-[11.5px]' : 'text-[12.5px]'
+                    }`}
                   >
-                    <div
-                      className={`font-semibold text-[#192821] leading-snug break-words ${
-                        compact ? 'text-[12.5px]' : 'text-[14px]'
-                      }`}
+                    {block.title}
+                  </h3>
+                  {editable && onDeleteBlock && (
+                    <button
+                      type="button"
+                      title="Remove section"
+                      onClick={() => onDeleteBlock(block.id)}
+                      className="p-1 rounded text-[#83948b] hover:text-rose-600 hover:bg-white/70 opacity-70 sm:opacity-0 sm:group-hover/block:opacity-100 transition-opacity cursor-pointer"
                     >
-                      {item.expression}
-                    </div>
-                    <div
-                      className={`mt-1 transition-[filter,opacity] duration-150 ${
-                        masked
-                          ? 'blur-[5px] opacity-40 select-none'
-                          : 'blur-0 opacity-100'
-                      }`}
-                    >
-                      <p
-                        className={`text-[#3f5248] leading-snug ${
-                          compact ? 'text-[11.5px]' : 'text-[12.5px]'
-                        }`}
-                      >
-                        {item.meaning}
-                      </p>
-                      {item.example && (
-                        <p
-                          className={`mt-1 pl-2 border-l border-[#c4dccd] text-[#576a60] italic leading-snug ${
-                            compact ? 'text-[11px]' : 'text-[12px]'
-                          }`}
-                        >
-                          {item.example}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
 
-          {/* 2. Compact Lookup Table (Vocab / V1-V2-V3 / Symbols) */}
-          {block.kind === 'table' && (
-            <div className="rounded-[6px] border border-[#d8e0da] overflow-hidden bg-white">
-              <table className="w-full border-collapse text-left">
-                <thead>
-                  <tr className="bg-[#f3f4f0] border-b border-[#d8e0da]">
-                    {block.headers.map((h, hi) => (
-                      <th
-                        key={hi}
-                        className={`font-semibold text-[#3f5248] ${
-                          compact
-                            ? 'px-2 py-1.5 text-[11px]'
-                            : 'px-3 py-2 text-[11.5px]'
-                        }`}
-                      >
-                        {h}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#e7ece8]">
-                  {block.rows.map((row, rIdx) => {
-                    const key = `${block.id}:r:${rIdx}`;
+                <div className={compact ? 'space-y-3' : 'space-y-3.5'}>
+                  {block.items.map((item, idx) => {
+                    const key = `${block.id}:f:${idx}`;
                     const masked = isMasked(key);
                     return (
-                      <tr
+                      <div
                         key={key}
                         onClick={() => {
                           if (quizMode && onToggleReveal) onToggleReveal(key);
                         }}
                         className={`${
-                          rIdx % 2 === 1 ? 'bg-[#fbfbf9]' : 'bg-white'
-                        } ${quizMode ? 'cursor-pointer hover:bg-[#ebf3ee]/50' : ''}`}
+                          idx > 0 ? 'pt-2.5 border-t border-[#e4eae5]' : ''
+                        } ${quizMode ? 'cursor-pointer' : ''}`}
                       >
-                        {row.map((cell, cIdx) => (
-                          <td
-                            key={cIdx}
-                            className={`align-top break-words leading-snug ${
-                              compact
-                                ? 'px-2 py-1.5 text-[11.5px]'
-                                : 'px-3 py-2 text-[12.5px]'
-                            } ${
-                              cIdx === 0
-                                ? 'font-semibold text-[#192821]'
-                                : 'text-[#3f5248]'
+                        <div
+                          className={`font-bold text-[#192821] leading-snug break-words ${
+                            compact ? 'text-[13px]' : 'text-[14.5px]'
+                          }`}
+                        >
+                          {item.expression}
+                        </div>
+                        <div
+                          className={`mt-1 transition-[filter,opacity] duration-150 ${
+                            masked
+                              ? 'blur-[5px] opacity-35 select-none'
+                              : 'blur-0 opacity-100'
+                          }`}
+                        >
+                          <p
+                            className={`text-[#3f5248] leading-snug ${
+                              compact ? 'text-[11.5px]' : 'text-[12.5px]'
                             }`}
                           >
-                            <span
-                              className={
-                                cIdx > 0 && masked
-                                  ? 'blur-[5px] opacity-35 select-none inline-block transition-[filter,opacity] duration-150'
-                                  : 'inline-block transition-[filter,opacity] duration-150'
-                              }
+                            {item.meaning}
+                          </p>
+                          {item.example && (
+                            <p
+                              className={`mt-1 text-[#6c7e74] leading-snug ${
+                                compact ? 'text-[11px]' : 'text-[12px]'
+                              }`}
                             >
-                              {cell}
-                            </span>
-                          </td>
-                        ))}
-                      </tr>
+                              <span className="font-medium text-[#8a9b92] mr-1">
+                                e.g.
+                              </span>
+                              <span>{item.example}</span>
+                            </p>
+                          )}
+                        </div>
+                      </div>
                     );
                   })}
-                </tbody>
-              </table>
-            </div>
-          )}
+                </div>
+              </div>
+            )}
 
-          {/* 3. Key Points List */}
-          {block.kind === 'bullets' && (
-            <ul className={compact ? 'space-y-1.5' : 'space-y-2'}>
-              {block.items.map((text, idx) => {
-                const key = `${block.id}:b:${idx}`;
-                const masked = isMasked(key);
-                return (
-                  <li
-                    key={key}
-                    onClick={() => {
-                      if (quizMode && onToggleReveal) onToggleReveal(key);
-                    }}
-                    className={`flex items-start gap-2 leading-snug text-[#2d4036] ${
+            {/* 2. Lookup Table — Editorial Handbook Hairline Rules (#1) */}
+            {block.kind === 'table' && (
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <h3
+                    className={`font-semibold text-[#3b624f] truncate ${
                       compact ? 'text-[12px]' : 'text-[13px]'
-                    } ${quizMode ? 'cursor-pointer' : ''}`}
+                    }`}
                   >
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#3b624f] mt-[6px] shrink-0" />
-                    <span
-                      className={
-                        masked
-                          ? 'blur-[5px] opacity-35 select-none transition-[filter,opacity] duration-150'
-                          : 'transition-[filter,opacity] duration-150'
-                      }
+                    {block.title}
+                  </h3>
+                  {editable && onDeleteBlock && (
+                    <button
+                      type="button"
+                      title="Remove section"
+                      onClick={() => onDeleteBlock(block.id)}
+                      className="p-1 rounded text-[#83948b] hover:text-rose-600 hover:bg-rose-50 opacity-70 sm:opacity-0 sm:group-hover/block:opacity-100 transition-opacity cursor-pointer"
                     >
-                      {text}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
 
-          {/* 4. Watch Out / Common Mistakes Callout */}
-          {block.kind === 'callout' && (
-            <div
-              className={`rounded-[6px] border border-[#ebd7ba] border-l-[3px] border-l-[#c2853e] bg-[#fdf7ec] ${
-                compact ? 'px-2.5 py-2 space-y-1.5' : 'px-3.5 py-2.5 space-y-2'
-              }`}
-            >
-              {block.items.map((text, idx) => {
-                const key = `${block.id}:c:${idx}`;
-                const masked = isMasked(key);
-                return (
-                  <div
-                    key={key}
-                    onClick={() => {
-                      if (quizMode && onToggleReveal) onToggleReveal(key);
-                    }}
-                    className={`flex items-start gap-2 leading-snug text-[#5a3b14] ${
-                      compact ? 'text-[11.5px]' : 'text-[12.5px]'
-                    } ${quizMode ? 'cursor-pointer' : ''}`}
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left">
+                    <thead>
+                      <tr className="border-b border-[#d4ddd7]">
+                        {block.headers.map((h, hi) => (
+                          <th
+                            key={hi}
+                            className={`font-semibold text-[#576a60] ${
+                              compact
+                                ? 'py-1.5 pr-2 text-[11px]'
+                                : 'py-2 pr-3 text-[11.5px]'
+                            }`}
+                          >
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#edf1ee]">
+                      {block.rows.map((row, rIdx) => {
+                        const key = `${block.id}:r:${rIdx}`;
+                        const masked = isMasked(key);
+                        return (
+                          <tr
+                            key={key}
+                            onClick={() => {
+                              if (quizMode && onToggleReveal) onToggleReveal(key);
+                            }}
+                            className={
+                              quizMode
+                                ? 'cursor-pointer hover:bg-[#f4f6f4]'
+                                : ''
+                            }
+                          >
+                            {row.map((cell, cIdx) => (
+                              <td
+                                key={cIdx}
+                                className={`align-top break-words leading-snug ${
+                                  compact
+                                    ? 'py-1.5 pr-2 text-[11.5px]'
+                                    : 'py-2 pr-3 text-[12.5px]'
+                                } ${
+                                  cIdx === 0
+                                    ? 'font-semibold text-[#192821]'
+                                    : 'text-[#3f5248]'
+                                }`}
+                              >
+                                <span
+                                  className={
+                                    cIdx > 0 && masked
+                                      ? 'blur-[5px] opacity-35 select-none inline-block transition-[filter,opacity] duration-150'
+                                      : 'inline-block transition-[filter,opacity] duration-150'
+                                  }
+                                >
+                                  {cell}
+                                </span>
+                              </td>
+                            ))}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* 3. Key Points List — Clean Editorial Bullets */}
+            {block.kind === 'bullets' && (
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <h3
+                    className={`font-semibold text-[#3b624f] truncate ${
+                      compact ? 'text-[12px]' : 'text-[13px]'
+                    }`}
                   >
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#c2853e] mt-[6px] shrink-0" />
-                    <span
-                      className={
-                        masked
-                          ? 'blur-[5px] opacity-35 select-none transition-[filter,opacity] duration-150'
-                          : 'transition-[filter,opacity] duration-150'
-                      }
+                    {block.title}
+                  </h3>
+                  {editable && onDeleteBlock && (
+                    <button
+                      type="button"
+                      title="Remove section"
+                      onClick={() => onDeleteBlock(block.id)}
+                      className="p-1 rounded text-[#83948b] hover:text-rose-600 hover:bg-rose-50 opacity-70 sm:opacity-0 sm:group-hover/block:opacity-100 transition-opacity cursor-pointer"
                     >
-                      {text}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      ))}
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <ul className={compact ? 'space-y-1.5' : 'space-y-2'}>
+                  {block.items.map((text, idx) => {
+                    const key = `${block.id}:b:${idx}`;
+                    const masked = isMasked(key);
+                    return (
+                      <li
+                        key={key}
+                        onClick={() => {
+                          if (quizMode && onToggleReveal) onToggleReveal(key);
+                        }}
+                        className={`flex items-start gap-2 leading-snug text-[#2d4036] ${
+                          compact ? 'text-[12px]' : 'text-[13px]'
+                        } ${quizMode ? 'cursor-pointer' : ''}`}
+                      >
+                        <span className="w-1 h-1 rounded-full bg-[#3b624f] mt-[7px] shrink-0" />
+                        <span
+                          className={
+                            masked
+                              ? 'blur-[5px] opacity-35 select-none transition-[filter,opacity] duration-150'
+                              : 'transition-[filter,opacity] duration-150'
+                          }
+                        >
+                          {text}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+
+            {/* 4. Watch Out — Editorial Dashed Hairline Callout (#1) */}
+            {block.kind === 'callout' && (
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <h3
+                    className={`font-semibold text-[#8c5616] truncate ${
+                      compact ? 'text-[12px]' : 'text-[13px]'
+                    }`}
+                  >
+                    {block.title}
+                  </h3>
+                  {editable && onDeleteBlock && (
+                    <button
+                      type="button"
+                      title="Remove section"
+                      onClick={() => onDeleteBlock(block.id)}
+                      className="p-1 rounded text-[#83948b] hover:text-rose-600 hover:bg-rose-50 opacity-70 sm:opacity-0 sm:group-hover/block:opacity-100 transition-opacity cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div className={compact ? 'space-y-1.5' : 'space-y-2'}>
+                  {block.items.map((text, idx) => {
+                    const key = `${block.id}:c:${idx}`;
+                    const masked = isMasked(key);
+                    return (
+                      <p
+                        key={key}
+                        onClick={() => {
+                          if (quizMode && onToggleReveal) onToggleReveal(key);
+                        }}
+                        className={`leading-relaxed text-[#6b471b] ${
+                          compact ? 'text-[11.5px]' : 'text-[12.5px]'
+                        } ${quizMode ? 'cursor-pointer' : ''}`}
+                      >
+                        <span
+                          className={
+                            masked
+                              ? 'blur-[5px] opacity-35 select-none transition-[filter,opacity] duration-150'
+                              : 'transition-[filter,opacity] duration-150'
+                          }
+                        >
+                          {text}
+                        </span>
+                      </p>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+        );
+      })}
     </div>
   );
 };

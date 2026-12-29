@@ -179,9 +179,6 @@ export const CheatSheetDrawer: React.FC<CheatSheetDrawerProps> = ({
       }}
     >
       <aside className="w-full sm:max-w-[500px] h-full bg-white border-l border-[#d8e0da] shadow-[-12px_0_40px_rgba(25,40,33,0.12)] flex flex-col overflow-hidden">
-        {/* Top chapter spine accent */}
-        <div style={{ backgroundColor: chapter.color }} className="h-[3px] w-full shrink-0" />
-
         {/* Drawer Header */}
         <div className="px-5 py-4 border-b border-[#e7ece8] bg-[#f9f8f4] shrink-0">
           <div className="flex items-start justify-between gap-3">
@@ -383,7 +380,7 @@ export const CheatSheetDrawer: React.FC<CheatSheetDrawerProps> = ({
           )}
 
           {sheet.summary && (
-            <p className="text-[13px] text-[#3f5248] leading-relaxed bg-[#f9f8f4] border border-[#e7ece8] rounded-[6px] px-3.5 py-2.5">
+            <p className="text-[13px] text-[#465a4f] leading-relaxed">
               {sheet.summary}
             </p>
           )}

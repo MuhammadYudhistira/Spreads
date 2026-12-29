@@ -421,12 +421,11 @@ export default async function handler(
   }
 
   const customModel = (process.env.GEMINI_MODEL || '').trim();
+  // Stick cleanly to the 2 active aliases (Flash -> Flash Lite fallback only on 429/503/404)
   const initialModels = [
     ...(customModel ? [customModel] : []),
     'gemini-flash-latest',
     'gemini-flash-lite-latest',
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
   ].filter((m, idx, arr) => arr.indexOf(m) === idx);
 
   const triedModels = new Set<string>();
@@ -457,7 +456,8 @@ export default async function handler(
           contents: [{ role: 'user', parts }],
           generationConfig: {
             temperature: 0.25,
-            maxOutputTokens: 1800,
+            // Generous cap so reasoning/thinking tokens never truncate JSON mid-response
+            maxOutputTokens: 4096,
             responseMimeType: 'application/json',
           },
         }),
@@ -474,18 +474,18 @@ export default async function handler(
           lastError = `AI request failed (${geminiRes.status}): ${errPayload.slice(0, 200)}`;
         }
 
-        if (
-          geminiRes.status === 429 ||
-          geminiRes.status === 404 ||
-          geminiRes.status === 503
-        ) {
-          if (queue.length === 0 && !discoveredOnce) {
-            discoveredOnce = true;
-            const discovered = await discoverFlashModels(apiKey);
-            for (const m of discovered) {
-              if (!triedModels.has(m)) queue.push(m);
-            }
+        // Only discover new models if both static aliases returned 404 (retired)
+        if (geminiRes.status === 404 && queue.length === 0 && !discoveredOnce) {
+          discoveredOnce = true;
+          const discovered = await discoverFlashModels(apiKey);
+          for (const m of discovered.slice(0, 2)) {
+            if (!triedModels.has(m)) queue.push(m);
           }
+          continue;
+        }
+
+        // Fall back to Flash Lite on rate limit or temporary overload
+        if (geminiRes.status === 429 || geminiRes.status === 503 || geminiRes.status === 404) {
           continue;
         }
 
@@ -538,6 +538,8 @@ export default async function handler(
     } catch (err) {
       lastError =
         err instanceof Error ? err.message : 'Unexpected error calling Gemini API.';
+      // Stop after 1 retry on unexpected parse/network error rather than fanning out across models
+      if (triedModels.size >= 2) break;
     }
   }
 
