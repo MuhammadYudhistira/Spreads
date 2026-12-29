@@ -126,3 +126,6 @@ create policy "Users can delete own PDFs"
     bucket_id = 'pdfs'
     and (storage.foldername(name))[1] = auth.uid()::text
   );
+
+-- Refresh PostgREST schema cache immediately so new columns are visible
+notify pgrst, 'reload schema';

@@ -25,6 +25,7 @@ import {
 } from '../canvas/strokeRenderer';
 import {
   getCachedPageCanvas,
+  getPdfLoadStatus,
   quantizeRenderScale,
   syncVisiblePagesForRender,
   type VisiblePageRequest,
@@ -97,7 +98,9 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
 
   const [viewport, setViewport] = useState({ width: 1200, height: 800 });
   const [spacePressed, setSpacePressed] = useState(false);
+  const [zoomKeyPressed, setZoomKeyPressed] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
+  const [isScrubZooming, setIsScrubZooming] = useState(false);
   const [newlyCreatedNoteId, setNewlyCreatedNoteId] = useState<string | null>(null);
   const [editingChapterId, setEditingChapterId] = useState<string | null>(null);
   const [editingShapeLabelId, setEditingShapeLabelId] = useState<string | null>(null);
@@ -140,6 +143,28 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     lastX: number;
     lastY: number;
   } | null>(null);
+
+  const zoomDragRef = useRef<{
+    pointerId: number;
+    anchorX: number;
+    anchorY: number;
+    lastX: number;
+    lastY: number;
+  } | null>(null);
+
+  const lastPointerScreenRef = useRef<Point | null>(null);
+  const brushCursorRef = useRef<HTMLDivElement | null>(null);
+
+  const updateBrushCursorPosition = (screenPt: Point, visible: boolean) => {
+    const el = brushCursorRef.current;
+    if (!el) return;
+    if (!visible) {
+      el.style.opacity = '0';
+      return;
+    }
+    el.style.transform = `translate3d(${screenPt.x}px, ${screenPt.y}px, 0)`;
+    el.style.opacity = '1';
+  };
 
   // Multi-touch pinch-zoom & two-finger pan state
   const touchPointsRef = useRef<Map<number, Point>>(new Map());
@@ -228,6 +253,18 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
         return;
       }
 
+      if (
+        e.key.toLowerCase() === 'z' &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !isEditingText
+      ) {
+        e.preventDefault();
+        setZoomKeyPressed(true);
+        return;
+      }
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !isEditingText) {
         e.preventDefault();
         if (e.shiftKey) redo();
@@ -244,6 +281,53 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       if ((e.ctrlKey || e.metaKey) && e.key === '0' && !isEditingText) {
         e.preventDefault();
         fitAllContent(viewport.width, viewport.height);
+        return;
+      }
+
+      if (
+        !isEditingText &&
+        !e.altKey &&
+        (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd')
+      ) {
+        e.preventDefault();
+        const anchor = lastPointerScreenRef.current ?? {
+          x: viewport.width / 2,
+          y: viewport.height / 2,
+        };
+        zoomAt(anchor.x, anchor.y, 1.22);
+        return;
+      }
+
+      if (
+        !isEditingText &&
+        !e.altKey &&
+        (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract')
+      ) {
+        e.preventDefault();
+        const anchor = lastPointerScreenRef.current ?? {
+          x: viewport.width / 2,
+          y: viewport.height / 2,
+        };
+        zoomAt(anchor.x, anchor.y, 1 / 1.22);
+        return;
+      }
+
+      if (
+        !isEditingText &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        e.key === '1'
+      ) {
+        e.preventDefault();
+        const anchor = lastPointerScreenRef.current ?? {
+          x: viewport.width / 2,
+          y: viewport.height / 2,
+        };
+        const currentZoom = useBoardStore.getState().camera.zoom;
+        if (currentZoom > 0) {
+          zoomAt(anchor.x, anchor.y, 1 / currentZoom);
+        }
         return;
       }
 
@@ -319,13 +403,23 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       if (e.code === 'Space') {
         setSpacePressed(false);
       }
+      if (e.key.toLowerCase() === 'z') {
+        setZoomKeyPressed(false);
+      }
+    };
+
+    const onWindowBlur = () => {
+      setSpacePressed(false);
+      setZoomKeyPressed(false);
     };
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
     };
   }, [
     clearSelection,
@@ -337,6 +431,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     undo,
     viewport.height,
     viewport.width,
+    zoomAt,
   ]);
 
   // Non-passive wheel zoom/pan handler
@@ -486,15 +581,43 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       if (cached) {
         ctx.drawImage(cached, page.x, page.y, page.width, page.height);
       } else {
-        // Lightweight placeholder skeleton while rendering
+        const pdfStatus = getPdfLoadStatus(page.pdfId);
+        // Lightweight placeholder skeleton while rendering or clear recovery message if missing
         ctx.save();
         ctx.fillStyle = '#f3f4f0';
         ctx.fillRect(page.x + 28, page.y + 36, page.width - 56, 22);
         ctx.fillRect(page.x + 28, page.y + 74, (page.width - 56) * 0.78, 14);
         ctx.fillRect(page.x + 28, page.y + 100, (page.width - 56) * 0.9, 14);
-        ctx.fillStyle = '#83948b';
-        ctx.font = '500 13px "Plus Jakarta Sans", sans-serif';
-        ctx.fillText(`Loading page ${page.pageNumber}...`, page.x + 28, page.y + 148);
+
+        let heading = `Loading page ${page.pageNumber}...`;
+        let detail: string | null = null;
+        let headingColor = '#83948b';
+
+        if (pdfStatus === 'downloading') {
+          heading = `Downloading PDF for page ${page.pageNumber}...`;
+          detail = 'Fetching textbook from cloud storage (cached after first open).';
+        } else if (pdfStatus === 'missing_auth') {
+          heading = 'Sign in to load this PDF';
+          detail = 'Go back to Desks and sign in, or click Relink in Open books.';
+          headingColor = '#92400e';
+        } else if (pdfStatus === 'offline') {
+          heading = 'PDF not cached offline';
+          detail = 'Reconnect to internet to download, or click Relink in Open books.';
+          headingColor = '#92400e';
+        } else if (pdfStatus === 'missing_cloud' || pdfStatus === 'error') {
+          heading = 'PDF file not found on this device';
+          detail = 'Click Relink next to this book in the left sidebar (Open books).';
+          headingColor = '#92400e';
+        }
+
+        ctx.fillStyle = headingColor;
+        ctx.font = '600 13.5px "Plus Jakarta Sans", sans-serif';
+        ctx.fillText(heading, page.x + 28, page.y + 148);
+        if (detail) {
+          ctx.fillStyle = '#6c7e74';
+          ctx.font = '400 12px "Plus Jakarta Sans", sans-serif';
+          ctx.fillText(detail, page.x + 28, page.y + 170);
+        }
         ctx.restore();
       }
 
@@ -960,8 +1083,13 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button === 2) return;
     const screenPt = getLocalScreenPoint(e);
+    lastPointerScreenRef.current = screenPt;
+    if (e.pointerType === 'touch') {
+      updateBrushCursorPosition(screenPt, false);
+    } else {
+      updateBrushCursorPosition(screenPt, true);
+    }
 
     // Multi-touch handling for phone/tablet pinch-zoom & two-finger pan
     if (e.pointerType === 'touch') {
@@ -973,6 +1101,8 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
         activeArrowRef.current = null;
         activeEraserRef.current = null;
         panDragRef.current = null;
+        zoomDragRef.current = null;
+        setIsScrubZooming(false);
         const pts = Array.from(touchPointsRef.current.values());
         lastPinchRef.current = {
           dist: Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y),
@@ -984,9 +1114,37 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       }
     }
 
+    // Ignore right-click (and accidental stylus barrel-button presses while writing)
+    if (e.button === 2) return;
+    if (e.pointerType === 'pen' && e.button !== 0) return;
+
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
 
-    const isMiddleMouse = e.button === 1;
+    // Scrubby zoom at pen/cursor tip: hold Z + drag, or Ctrl+Space + drag
+    const shouldScrubZoom =
+      zoomKeyPressed || (spacePressed && (e.ctrlKey || e.metaKey));
+
+    if (shouldScrubZoom) {
+      if (
+        document.activeElement instanceof HTMLElement &&
+        (document.activeElement.tagName === 'TEXTAREA' ||
+          document.activeElement.tagName === 'INPUT')
+      ) {
+        document.activeElement.blur();
+      }
+      zoomDragRef.current = {
+        pointerId: e.pointerId,
+        anchorX: screenPt.x,
+        anchorY: screenPt.y,
+        lastX: screenPt.x,
+        lastY: screenPt.y,
+      };
+      setIsScrubZooming(true);
+      return;
+    }
+
+    // Middle-click drag pans with a mouse (pen barrel buttons are ignored above to prevent accidental drags)
+    const isMiddleMouse = e.button === 1 && e.pointerType !== 'pen';
     const shouldForcePan =
       isReadOnly ||
       isMiddleMouse ||
@@ -1222,6 +1380,29 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const screenPt = getLocalScreenPoint(e);
+    lastPointerScreenRef.current = screenPt;
+    if (e.pointerType === 'touch') {
+      updateBrushCursorPosition(screenPt, false);
+    } else {
+      updateBrushCursorPosition(screenPt, true);
+    }
+
+    // Scrubby zoom: drag right (or up-right) to zoom in, left (or down-left) to zoom out
+    if (zoomDragRef.current && zoomDragRef.current.pointerId === e.pointerId) {
+      const dx = screenPt.x - zoomDragRef.current.lastX;
+      const dy = screenPt.y - zoomDragRef.current.lastY;
+      zoomDragRef.current.lastX = screenPt.x;
+      zoomDragRef.current.lastY = screenPt.y;
+      const delta = dx - dy * 0.25;
+      if (Math.abs(delta) > 0.1) {
+        zoomAt(
+          zoomDragRef.current.anchorX,
+          zoomDragRef.current.anchorY,
+          Math.exp(delta * 0.007)
+        );
+      }
+      return;
+    }
 
     // Handle 2-finger pinch-zoom + pan on phone/tablet
     if (e.pointerType === 'touch' && touchPointsRef.current.has(e.pointerId)) {
@@ -1520,6 +1701,11 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       selectionDragRef.current = null;
     }
 
+    if (zoomDragRef.current && zoomDragRef.current.pointerId === e.pointerId) {
+      zoomDragRef.current = null;
+      setIsScrubZooming(false);
+    }
+
     if (panDragRef.current && panDragRef.current.pointerId === e.pointerId) {
       panDragRef.current = null;
       setIsPanning(false);
@@ -1693,17 +1879,44 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     content.notes.length === 0 &&
     (content.shapes?.length ?? 0) === 0;
 
-  const cursorClass = isPanning
-    ? 'cursor-grabbing'
-    : isReadOnly || spacePressed || tool === 'pan'
-      ? 'cursor-grab'
-      : tool === 'select'
-        ? 'cursor-default'
-        : tool === 'note'
-          ? 'cursor-copy'
-          : tool === 'text'
-            ? 'cursor-text'
-            : 'cursor-crosshair';
+  const showBrushCursor =
+    !isReadOnly &&
+    !isPanning &&
+    !spacePressed &&
+    !isScrubZooming &&
+    !zoomKeyPressed &&
+    (tool === 'pen' || tool === 'highlighter' || tool === 'eraser');
+
+  useEffect(() => {
+    if (showBrushCursor && lastPointerScreenRef.current) {
+      updateBrushCursorPosition(lastPointerScreenRef.current, true);
+    }
+  }, [showBrushCursor]);
+
+  const brushDiameter =
+    tool === 'eraser'
+      ? 32
+      : tool === 'highlighter'
+        ? Math.max(12, Math.min(180, Math.round(highlighterSize * camera.zoom)))
+        : Math.max(8, Math.min(120, Math.round(penSize * camera.zoom * 1.35)));
+
+  const cursorClass = isScrubZooming
+    ? 'cursor-ew-resize'
+    : zoomKeyPressed
+      ? 'cursor-zoom-in'
+      : isPanning
+        ? 'cursor-grabbing'
+        : isReadOnly || spacePressed || tool === 'pan'
+          ? 'cursor-grab'
+          : showBrushCursor
+            ? 'cursor-none'
+            : tool === 'select'
+              ? 'cursor-default'
+              : tool === 'note'
+                ? 'cursor-copy'
+                : tool === 'text'
+                  ? 'cursor-text'
+                  : 'cursor-fine-crosshair';
 
   const handleDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (tool !== 'select') return;
@@ -1732,10 +1945,74 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       onPointerMove={handlePointerMove}
       onPointerUp={finishPointer}
       onPointerCancel={finishPointer}
+      onPointerLeave={() => updateBrushCursorPosition({ x: 0, y: 0 }, false)}
       onDoubleClick={handleDoubleClick}
       onContextMenu={(e) => e.preventDefault()}
       className={`relative w-full h-full overflow-hidden bg-[#f3f4f0] select-none ${cursorClass}`}
     >
+      {/* Krita / Clip Studio Paint style precision brush cursor (zero React re-renders on move) */}
+      {showBrushCursor && (
+        <div
+          ref={brushCursorRef}
+          style={{
+            left: 0,
+            top: 0,
+            opacity: 0,
+            willChange: 'transform',
+          }}
+          className="absolute z-40 pointer-events-none"
+        >
+          {/* Outer true-size dual-contrast brush ring */}
+          <div
+            style={{
+              width: brushDiameter,
+              height: brushDiameter,
+              transform: 'translate(-50%, -50%)',
+              backgroundColor:
+                tool === 'highlighter'
+                  ? `${highlighterColor}33`
+                  : tool === 'eraser'
+                    ? 'rgba(244, 63, 94, 0.08)'
+                    : 'transparent',
+              border:
+                tool === 'eraser'
+                  ? '1px solid rgba(225, 29, 72, 0.72)'
+                  : '1px solid rgba(25, 40, 33, 0.68)',
+              boxShadow: '0 0 0 1px rgba(255, 255, 255, 0.78) inset, 0 0 0 1px rgba(255, 255, 255, 0.65)',
+            }}
+            className="rounded-full flex items-center justify-center"
+          >
+            {/* Tiny precision nib center dot */}
+            <span
+              style={{
+                width: tool === 'pen' ? 2.5 : 2,
+                height: tool === 'pen' ? 2.5 : 2,
+                backgroundColor:
+                  tool === 'pen'
+                    ? penColor
+                    : tool === 'eraser'
+                      ? '#e11d48'
+                      : '#192821',
+                boxShadow: '0 0 0 1px rgba(255, 255, 255, 0.9)',
+              }}
+              className="rounded-full block"
+            />
+          </div>
+        </div>
+      )}
+      {/* Live Zoom Indicator near pen tip during scrubby zoom */}
+      {isScrubZooming && zoomDragRef.current && (
+        <div
+          style={{
+            left: zoomDragRef.current.anchorX,
+            top: Math.max(16, zoomDragRef.current.anchorY - 34),
+          }}
+          className="absolute -translate-x-1/2 z-40 pointer-events-none px-2 py-0.5 rounded-[6px] bg-[#192821]/90 text-white text-[11.5px] font-semibold tabular-nums shadow-sm"
+        >
+          {Math.round(camera.zoom * 100)}%
+        </div>
+      )}
+
       {/* Main High-DPI Scene Canvas (Dot Grid, Chapter Frames, PDF Pages, Committed Strokes) */}
       <canvas
         ref={canvasRef}

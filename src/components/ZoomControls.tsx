@@ -28,14 +28,17 @@ const SHORTCUT_GROUPS = [
   {
     title: 'Navigation and editing',
     items: [
-      { keys: ['Del'], label: 'Delete selected' },
-      { keys: ['Ctrl', 'D'], label: 'Duplicate selected' },
+      { keys: ['Z', 'Drag'], label: 'Scrubby zoom at pen' },
       { keys: ['Space', 'Drag'], label: 'Hold to pan' },
-      { keys: ['Shift', 'Drag'], label: 'Square, circle, or 45°' },
+      { keys: ['+', '-'], label: 'Zoom at cursor' },
+      { keys: ['1'], label: 'Reset zoom to 100%' },
+      { keys: ['Ctrl', '0'], label: 'Fit all content' },
       { keys: ['Scroll'], label: 'Zoom at cursor' },
+      { keys: ['Shift', 'Drag'], label: 'Square, circle, or 45°' },
       { keys: ['Ctrl', 'Z'], label: 'Undo' },
       { keys: ['Ctrl', 'Y'], label: 'Redo' },
-      { keys: ['Ctrl', '0'], label: 'Fit all content' },
+      { keys: ['Ctrl', 'D'], label: 'Duplicate selected' },
+      { keys: ['Del'], label: 'Delete selected' },
     ],
   },
 ];

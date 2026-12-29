@@ -8,6 +8,7 @@ import {
   syncAllBoardsWithCloud,
   type RemoteBoardRow,
 } from '../storage/cloudSync';
+import { resetFailedPdfLoads } from '../pdf/pdfService';
 import type { BoardDocument } from '../types/board';
 
 export type SyncState = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
@@ -141,6 +142,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
       });
 
       if (initialUser) {
+        resetFailedPdfLoads();
         startRealtimeForUser(initialUser.id);
         void get().syncNow(true);
       }
@@ -157,6 +159,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
             ...(nextUser ? {} : { syncState: 'idle', lastSyncedAt: null }),
           });
           if (nextUser) {
+            resetFailedPdfLoads();
             startRealtimeForUser(nextUser.id);
             if (
               event === 'SIGNED_IN' ||
@@ -172,6 +175,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
 
         if (typeof window !== 'undefined') {
           window.addEventListener('online', () => {
+            resetFailedPdfLoads();
             const u = get().user;
             if (u) {
               startRealtimeForUser(u.id);

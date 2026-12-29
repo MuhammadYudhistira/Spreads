@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -7,13 +7,24 @@ import {
   FileDown,
   FileText,
   FolderPlus,
+  Link2,
+  Loader2,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
+  RefreshCw,
   Share2,
 } from 'lucide-react';
 import { useBoardStore } from '../store/boardStore';
 import { useAuthStore } from '../store/authStore';
+import {
+  getPdfLoadStatus,
+  registerPdfBuffer,
+  resetFailedPdfLoads,
+  subscribePdfStatus,
+} from '../pdf/pdfService';
+import { storageRepo } from '../storage/indexedDbRepo';
+import { uploadPdfBlobToCloud } from '../storage/cloudSync';
 import type { ChapterFrame } from '../types/board';
 import { screenToWorld } from '../utils/geometry';
 import { SpreadsLogo } from './SpreadsLogo';
@@ -37,6 +48,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
   const setSidebarOpen = useBoardStore((s) => s.setSidebarOpen);
 
   const view = useBoardStore((s) => s.view);
+  const activeBoardId = useBoardStore((s) => s.activeBoardId);
   const title = useBoardStore((s) => s.title);
   const isPublic = useBoardStore((s) => s.isPublic);
   const reviewMode = useBoardStore((s) => s.reviewMode);
@@ -57,6 +69,58 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(title);
   const [exportingBackup, setExportingBackup] = useState(false);
+  const [, setPdfStatusTick] = useState(0);
+  const relinkTargetRef = useRef<{ pdfId: string; fileName: string } | null>(null);
+  const relinkInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    return subscribePdfStatus(() => {
+      setPdfStatusTick((t) => t + 1);
+    });
+  }, []);
+
+  const handleTriggerRelinkPdf = (pdfId: string, fileName: string) => {
+    relinkTargetRef.current = { pdfId, fileName };
+    if (relinkInputRef.current) {
+      relinkInputRef.current.value = '';
+      relinkInputRef.current.click();
+    }
+  };
+
+  const handleRelinkFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    const target = relinkTargetRef.current;
+    if (!file || !target || !activeBoardId) return;
+
+    try {
+      const buffer = await file.arrayBuffer();
+      await storageRepo.savePdfBlob(
+        target.pdfId,
+        activeBoardId,
+        target.fileName || file.name,
+        buffer
+      );
+      registerPdfBuffer(target.pdfId, buffer);
+      pushToast(`Restored "${target.fileName || file.name}"`, 'success');
+
+      if (authUser) {
+        void uploadPdfBlobToCloud(
+          authUser.id,
+          target.pdfId,
+          target.fileName || file.name
+        ).catch((err) => {
+          console.warn('Could not upload relinked PDF to cloud:', err);
+        });
+      }
+    } catch (err) {
+      console.error('Failed to relink PDF:', err);
+      pushToast('Could not read that PDF file.', 'error');
+    } finally {
+      relinkTargetRef.current = null;
+    }
+  };
 
   const isSharedView = view === 'shared';
 
@@ -336,24 +400,94 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
         {/* Open Books List */}
         {content.pdfs.length > 0 && (
           <div className="pt-3 border-t border-[#e7ece8]">
+            <input
+              ref={relinkInputRef}
+              type="file"
+              accept="application/pdf,.pdf"
+              onChange={(e) => void handleRelinkFileChange(e)}
+              className="hidden"
+            />
             <div className="px-1 mb-1.5 text-[12px] font-semibold text-[#576a60]">
               Open books
             </div>
-            <div className="space-y-1">
-              {content.pdfs.map((pdf) => (
-                <div
-                  key={pdf.id}
-                  className="flex items-center gap-2 px-2 py-1.5 rounded-[5px] bg-[#f9f8f4] border border-[#e7ece8] text-xs text-[#2d4036]"
-                >
-                  <FileText className="w-3.5 h-3.5 text-[#3b624f] shrink-0" />
-                  <span className="truncate flex-1" title={pdf.fileName}>
-                    {pdf.fileName}
-                  </span>
-                  <span className="text-[11px] text-[#83948b] tabular-nums shrink-0">
-                    {pdf.pageCount}p
-                  </span>
-                </div>
-              ))}
+            <div className="space-y-1.5">
+              {content.pdfs.map((pdf) => {
+                const status = getPdfLoadStatus(pdf.id);
+                const isMissing =
+                  status === 'missing_auth' ||
+                  status === 'missing_cloud' ||
+                  status === 'offline' ||
+                  status === 'error';
+                const isDownloading = status === 'downloading';
+
+                return (
+                  <div
+                    key={pdf.id}
+                    className={`px-2 py-1.5 rounded-[5px] border text-xs ${
+                      isMissing
+                        ? 'bg-amber-50/70 border-amber-200 text-[#2d4036]'
+                        : 'bg-[#f9f8f4] border-[#e7ece8] text-[#2d4036]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      {isDownloading ? (
+                        <Loader2 className="w-3.5 h-3.5 text-[#3b624f] animate-spin shrink-0" />
+                      ) : (
+                        <FileText
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            isMissing ? 'text-amber-600' : 'text-[#3b624f]'
+                          }`}
+                        />
+                      )}
+                      <span className="truncate flex-1" title={pdf.fileName}>
+                        {pdf.fileName}
+                      </span>
+                      <span className="text-[11px] text-[#83948b] tabular-nums shrink-0">
+                        {pdf.pageCount}p
+                      </span>
+                    </div>
+
+                    {isDownloading && (
+                      <div className="mt-1 text-[10.5px] text-[#576a60]">
+                        Downloading from cloud...
+                      </div>
+                    )}
+
+                    {isMissing && !isSharedView && (
+                      <div className="mt-1.5 flex items-center justify-between gap-1.5">
+                        <span className="text-[10.5px] text-amber-800 truncate">
+                          {status === 'missing_auth'
+                            ? 'Sign in or relink file'
+                            : status === 'offline'
+                              ? 'Offline — not cached'
+                              : 'Missing on this device'}
+                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            title="Retry loading PDF"
+                            onClick={() => resetFailedPdfLoads(pdf.id)}
+                            className="p-1 rounded-[4px] border border-amber-300 bg-white hover:bg-amber-50 text-amber-900 cursor-pointer"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            title="Re-attach local PDF file without losing chapters or notes"
+                            onClick={() =>
+                              handleTriggerRelinkPdf(pdf.id, pdf.fileName)
+                            }
+                            className="flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#192821] hover:bg-[#2a3f35] text-white text-[10.5px] font-medium cursor-pointer"
+                          >
+                            <Link2 className="w-3 h-3" />
+                            Relink
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}

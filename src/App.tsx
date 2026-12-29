@@ -2,7 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { FileUp } from 'lucide-react';
 import { useBoardStore } from './store/boardStore';
 import { useAuthStore } from './store/authStore';
-import { fetchSharedBoardByToken } from './storage/cloudSync';
+import {
+  fetchSharedBoardByToken,
+  setCloudSyncWarningHandler,
+} from './storage/cloudSync';
 import { setActiveSharedOwnerId } from './pdf/pdfService';
 import { HomePage } from './components/HomePage';
 import { WhiteboardCanvas } from './components/WhiteboardCanvas';
@@ -42,6 +45,10 @@ export const App: React.FC = () => {
     if (window.innerWidth < 768) {
       setSidebarOpen(false);
     }
+
+    setCloudSyncWarningHandler((message) => {
+      pushToast(message, 'info');
+    });
 
     void init().then(async () => {
       void initAuth(() => reloadAfterCloudSync());

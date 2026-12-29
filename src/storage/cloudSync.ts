@@ -20,8 +20,31 @@ export interface RemoteBoardRow {
 }
 
 const PDF_BUCKET = 'pdfs';
+const MAX_CLOUD_PDF_BYTES = 50 * 1024 * 1024; // Supabase free-tier default object limit
 const uploadedPdfKeys = new Set<string>();
-const inFlightPdfDownloads = new Map<string, Promise<ArrayBuffer | null>>();
+const warnedPdfUploads = new Set<string>();
+
+export type CloudPdfFailureReason =
+  | 'unconfigured'
+  | 'offline'
+  | 'unauthenticated'
+  | 'not_found'
+  | 'error';
+
+export interface CloudPdfDownloadResult {
+  buffer: ArrayBuffer | null;
+  reason?: CloudPdfFailureReason;
+  errorMessage?: string;
+}
+
+const inFlightPdfDownloads = new Map<string, Promise<CloudPdfDownloadResult>>();
+let cloudWarningHandler: ((message: string) => void) | null = null;
+
+export function setCloudSyncWarningHandler(
+  handler: ((message: string) => void) | null
+): void {
+  cloudWarningHandler = handler;
+}
 
 function isBoardEmptyStarter(doc: BoardDocument): boolean {
   const c = doc.content;
@@ -89,7 +112,8 @@ export async function applyRealtimeBoardEvent(
 
 export async function uploadPdfBlobToCloud(
   userId: string,
-  pdfId: string
+  pdfId: string,
+  fileNameHint?: string
 ): Promise<void> {
   if (!supabase) return;
   const storagePath = `${userId}/${pdfId}.pdf`;
@@ -97,6 +121,17 @@ export async function uploadPdfBlobToCloud(
 
   const buffer = await storageRepo.getPdfBlob(pdfId);
   if (!buffer) return;
+
+  if (buffer.byteLength > MAX_CLOUD_PDF_BYTES) {
+    if (!warnedPdfUploads.has(pdfId)) {
+      warnedPdfUploads.add(pdfId);
+      const mb = Math.round(buffer.byteLength / (1024 * 1024));
+      cloudWarningHandler?.(
+        `"${fileNameHint || 'PDF'}" is ${mb} MB (over Supabase's 50 MB cloud limit). Chapters & notes still sync; relink the PDF on other devices.`
+      );
+    }
+    return;
+  }
 
   const { error } = await supabase.storage
     .from(PDF_BUCKET)
@@ -109,6 +144,17 @@ export async function uploadPdfBlobToCloud(
     // 409 / Already exists means this PDF is already safely stored in the cloud
     const msg = error.message?.toLowerCase() ?? '';
     if (!msg.includes('already exists') && !msg.includes('duplicate')) {
+      if (
+        (msg.includes('maximum allowed size') ||
+          msg.includes('payload too large') ||
+          msg.includes('413')) &&
+        !warnedPdfUploads.has(pdfId)
+      ) {
+        warnedPdfUploads.add(pdfId);
+        cloudWarningHandler?.(
+          `"${fileNameHint || 'PDF'}" exceeded cloud upload size limit. Chapters & notes still sync; relink the PDF on other devices.`
+        );
+      }
       throw error;
     }
   }
@@ -126,7 +172,7 @@ export async function pushBoardToCloud(
   // Upload any newly added PDFs once (skipped if already uploaded)
   for (const pdf of doc.content.pdfs) {
     try {
-      await uploadPdfBlobToCloud(userId, pdf.id);
+      await uploadPdfBlobToCloud(userId, pdf.id, pdf.fileName);
     } catch (err) {
       console.warn(`PDF upload deferred for ${pdf.fileName}:`, err);
     }
@@ -226,6 +272,82 @@ export async function deleteBoardFromCloud(
 }
 
 /**
+ * Detailed cloud PDF download that distinguishes missing auth, offline state,
+ * missing cloud object (e.g. >50MB file never uploaded), and network errors.
+ */
+export async function downloadPdfFromCloudDetailed(
+  pdfId: string,
+  boardIdHint = 'synced',
+  ownerUserIdOverride?: string | null
+): Promise<CloudPdfDownloadResult> {
+  if (!supabase) return { buffer: null, reason: 'unconfigured' };
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { buffer: null, reason: 'offline' };
+  }
+
+  const cacheKey = `${ownerUserIdOverride ?? 'self'}:${pdfId}`;
+  const existingJob = inFlightPdfDownloads.get(cacheKey);
+  if (existingJob) return existingJob;
+
+  const job = (async (): Promise<CloudPdfDownloadResult> => {
+    let userId = ownerUserIdOverride ?? null;
+    if (!userId) {
+      const { data: sessionData } = await supabase.auth.getSession();
+      userId = sessionData.session?.user?.id ?? null;
+    }
+    if (!userId) {
+      return { buffer: null, reason: 'unauthenticated' };
+    }
+
+    const storagePath = `${userId}/${pdfId}.pdf`;
+    const { data, error } = await supabase.storage
+      .from(PDF_BUCKET)
+      .download(storagePath);
+
+    if (error || !data) {
+      const errMsg = error?.message ?? '';
+      const lower = errMsg.toLowerCase();
+      const statusCode = (error as { statusCode?: string | number } | null)
+        ?.statusCode;
+      const isMissing =
+        statusCode === 400 ||
+        statusCode === 404 ||
+        statusCode === '400' ||
+        statusCode === '404' ||
+        lower.includes('not found') ||
+        lower.includes('no such') ||
+        lower.includes('object not found');
+      return {
+        buffer: null,
+        reason: isMissing ? 'not_found' : 'error',
+        errorMessage: errMsg || undefined,
+      };
+    }
+
+    const buffer = await data.arrayBuffer();
+    if (!ownerUserIdOverride) {
+      await storageRepo.savePdfBlob(pdfId, boardIdHint, `${pdfId}.pdf`, buffer);
+      uploadedPdfKeys.add(storagePath);
+    }
+    return { buffer };
+  })()
+    .catch((err) => {
+      console.warn('Could not fetch PDF from cloud storage:', err);
+      return {
+        buffer: null,
+        reason: 'error' as const,
+        errorMessage: err instanceof Error ? err.message : undefined,
+      };
+    })
+    .finally(() => {
+      inFlightPdfDownloads.delete(cacheKey);
+    });
+
+  inFlightPdfDownloads.set(cacheKey, job);
+  return job;
+}
+
+/**
  * Lazily downloads a textbook PDF from Supabase Storage the first time
  * a synced desk (or a friend's shared public desk) is opened on another device.
  */
@@ -234,47 +356,12 @@ export async function downloadPdfFromCloudIfAvailable(
   boardIdHint = 'synced',
   ownerUserIdOverride?: string | null
 ): Promise<ArrayBuffer | null> {
-  if (!supabase) return null;
-  if (typeof navigator !== 'undefined' && !navigator.onLine) return null;
-
-  const cacheKey = `${ownerUserIdOverride ?? 'self'}:${pdfId}`;
-  const existingJob = inFlightPdfDownloads.get(cacheKey);
-  if (existingJob) return existingJob;
-
-  const job = (async () => {
-    let userId = ownerUserIdOverride ?? null;
-    if (!userId) {
-      const { data: sessionData } = await supabase.auth.getSession();
-      userId = sessionData.session?.user?.id ?? null;
-    }
-    if (!userId) return null;
-
-    const storagePath = `${userId}/${pdfId}.pdf`;
-    const { data, error } = await supabase.storage
-      .from(PDF_BUCKET)
-      .download(storagePath);
-
-    if (error || !data) {
-      return null;
-    }
-
-    const buffer = await data.arrayBuffer();
-    if (!ownerUserIdOverride) {
-      await storageRepo.savePdfBlob(pdfId, boardIdHint, `${pdfId}.pdf`, buffer);
-      uploadedPdfKeys.add(storagePath);
-    }
-    return buffer;
-  })()
-    .catch((err) => {
-      console.warn('Could not fetch PDF from cloud storage:', err);
-      return null;
-    })
-    .finally(() => {
-      inFlightPdfDownloads.delete(cacheKey);
-    });
-
-  inFlightPdfDownloads.set(cacheKey, job);
-  return job;
+  const res = await downloadPdfFromCloudDetailed(
+    pdfId,
+    boardIdHint,
+    ownerUserIdOverride
+  );
+  return res.buffer;
 }
 
 /**

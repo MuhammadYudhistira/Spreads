@@ -8,7 +8,7 @@ import {
   type PdfPageNode,
 } from '../types/board';
 import { storageRepo } from '../storage/indexedDbRepo';
-import { downloadPdfFromCloudIfAvailable } from '../storage/cloudSync';
+import { downloadPdfFromCloudDetailed } from '../storage/cloudSync';
 import { createId } from '../utils/geometry';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -59,7 +59,78 @@ const MAX_CONCURRENT_RENDERS = 2;
 
 type RenderableImage = HTMLCanvasElement | ImageBitmap;
 
+export type PdfLoadStatus =
+  | 'idle'
+  | 'loading'
+  | 'downloading'
+  | 'ready'
+  | 'missing_auth'
+  | 'missing_cloud'
+  | 'offline'
+  | 'error';
+
 const pdfDocCache = new Map<string, Promise<PDFDocumentProxy | null>>();
+const pdfStatusMap = new Map<string, PdfLoadStatus>();
+const pdfStatusListeners = new Set<() => void>();
+
+function isFailedPdfStatus(status: PdfLoadStatus): boolean {
+  return (
+    status === 'missing_auth' ||
+    status === 'missing_cloud' ||
+    status === 'offline' ||
+    status === 'error'
+  );
+}
+
+function setPdfLoadStatus(pdfId: string, status: PdfLoadStatus): void {
+  if (pdfStatusMap.get(pdfId) === status) return;
+  pdfStatusMap.set(pdfId, status);
+  for (const listener of pdfStatusListeners) {
+    listener();
+  }
+  onAnyRenderComplete?.();
+}
+
+export function getPdfLoadStatus(pdfId: string): PdfLoadStatus {
+  return pdfStatusMap.get(pdfId) ?? 'idle';
+}
+
+export function subscribePdfStatus(listener: () => void): () => void {
+  pdfStatusListeners.add(listener);
+  return () => {
+    pdfStatusListeners.delete(listener);
+  };
+}
+
+/**
+ * Clears failed PDF load states (e.g. after signing in or reconnecting)
+ * so visible pages immediately retry loading without a browser refresh.
+ */
+export function resetFailedPdfLoads(pdfId?: string): void {
+  let changed = false;
+  if (pdfId) {
+    const st = pdfStatusMap.get(pdfId);
+    if (st && st !== 'ready') {
+      pdfStatusMap.delete(pdfId);
+      pdfDocCache.delete(pdfId);
+      changed = true;
+    }
+  } else {
+    for (const [id, st] of Array.from(pdfStatusMap.entries())) {
+      if (isFailedPdfStatus(st)) {
+        pdfStatusMap.delete(id);
+        pdfDocCache.delete(id);
+        changed = true;
+      }
+    }
+  }
+  if (changed) {
+    for (const listener of pdfStatusListeners) {
+      listener();
+    }
+    onAnyRenderComplete?.();
+  }
+}
 
 interface CachedRender {
   image: RenderableImage;
@@ -112,15 +183,23 @@ export function quantizeRenderScale(zoom: number, dpr: number): number {
 }
 
 export function registerPdfBuffer(pdfId: string, buffer: ArrayBuffer): void {
-  if (pdfDocCache.has(pdfId)) return;
+  // Allow replacing any failed or stale entry (e.g. when relinking a missing PDF)
+  pdfDocCache.delete(pdfId);
+  setPdfLoadStatus(pdfId, 'loading');
   const loadingTask = pdfjsLib.getDocument({ data: buffer.slice(0) });
   pdfDocCache.set(
     pdfId,
-    loadingTask.promise.catch((err) => {
-      console.error('Failed to parse PDF buffer:', err);
-      pdfDocCache.delete(pdfId);
-      return null;
-    })
+    loadingTask.promise
+      .then((doc) => {
+        setPdfLoadStatus(pdfId, 'ready');
+        return doc;
+      })
+      .catch((err) => {
+        console.error('Failed to parse PDF buffer:', err);
+        pdfDocCache.delete(pdfId);
+        setPdfLoadStatus(pdfId, 'error');
+        return null;
+      })
   );
 }
 
@@ -128,23 +207,52 @@ export async function getPdfDocument(pdfId: string): Promise<PDFDocumentProxy | 
   const existing = pdfDocCache.get(pdfId);
   if (existing) return existing;
 
+  const currentStatus = pdfStatusMap.get(pdfId);
+  if (currentStatus && isFailedPdfStatus(currentStatus)) {
+    return null;
+  }
+
+  setPdfLoadStatus(pdfId, 'loading');
+
   const promise = (async () => {
     let blob = sharedOwnerIdContext ? null : await storageRepo.getPdfBlob(pdfId);
     if (!blob) {
       // Lazy cloud fallback: fetch from owner's Storage folder (self or shared desk owner)
-      blob = await downloadPdfFromCloudIfAvailable(
+      setPdfLoadStatus(pdfId, 'downloading');
+      const result = await downloadPdfFromCloudDetailed(
         pdfId,
         'synced',
         sharedOwnerIdContext
       );
+      if (!result.buffer) {
+        pdfDocCache.delete(pdfId);
+        if (result.reason === 'unauthenticated') {
+          setPdfLoadStatus(pdfId, 'missing_auth');
+        } else if (result.reason === 'offline') {
+          setPdfLoadStatus(pdfId, 'offline');
+        } else if (
+          result.reason === 'not_found' ||
+          result.reason === 'unconfigured'
+        ) {
+          setPdfLoadStatus(pdfId, 'missing_cloud');
+        } else {
+          setPdfLoadStatus(pdfId, 'error');
+        }
+        return null;
+      }
+      blob = result.buffer;
     }
-    if (!blob) return null;
+
+    setPdfLoadStatus(pdfId, 'loading');
     // Pass Uint8Array directly without duplicating a 50MB ArrayBuffer in memory
     const task = pdfjsLib.getDocument({ data: new Uint8Array(blob) });
-    return task.promise;
+    const doc = await task.promise;
+    setPdfLoadStatus(pdfId, 'ready');
+    return doc;
   })().catch((err) => {
     console.error('Failed to load PDF from storage:', err);
     pdfDocCache.delete(pdfId);
+    setPdfLoadStatus(pdfId, 'error');
     return null;
   });
 
@@ -353,11 +461,16 @@ function pumpRenderQueue(): void {
     }
 
     activeRenderCount++;
-    void executeRenderJob(nextJob).finally(() => {
-      activeRenderCount--;
-      onAnyRenderComplete?.();
-      pumpRenderQueue();
-    });
+    void executeRenderJob(nextJob)
+      .then((rendered) => {
+        if (rendered) {
+          onAnyRenderComplete?.();
+        }
+      })
+      .finally(() => {
+        activeRenderCount--;
+        pumpRenderQueue();
+      });
   }
 }
 
@@ -377,6 +490,12 @@ export function syncVisiblePagesForRender(
   const jobs: QueuedRenderJob[] = [];
 
   for (const req of visiblePages) {
+    const pdfStatus = getPdfLoadStatus(req.pdfId);
+    if (isFailedPdfStatus(pdfStatus)) {
+      // Never spin in a render loop for a PDF that is missing/unauthenticated/offline
+      continue;
+    }
+
     const hasAny = hasAnyCachedRender(req.pdfId, req.pageNumber);
     if (!hasAny) {
       // Immediately check IndexedDB thumbnail cache (<15ms on return visits!)
