@@ -1,27 +1,19 @@
 import { supabase } from '../lib/supabase';
 import { getPdfDocument } from '../pdf/pdfService';
-import type { ChapterFrame, PdfPageNode, TextNote } from '../types/board';
-import { createId } from '../utils/geometry';
-
-export type CheatSheetCategory =
-  | 'formula'
-  | 'grammar'
-  | 'vocab'
-  | 'concept'
-  | 'tip';
+import type {
+  ChapterCheatSheet,
+  ChapterFrame,
+  CheatSheetBlock,
+  PdfPageNode,
+} from '../types/board';
 
 export type SummaryOutputLanguage = 'auto' | 'en' | 'id';
-
-export interface CheatSheetCard {
-  title: string;
-  category: CheatSheetCategory;
-  bullets: string[];
-}
 
 export interface ChapterCheatSheetResult {
   subject: string;
   summary: string;
-  cards: CheatSheetCard[];
+  blocks: CheatSheetBlock[];
+  pageRangeLabel: string;
   modelUsed?: string;
   usage?: {
     promptTokens: number;
@@ -36,10 +28,6 @@ const MAX_TEXT_CHARS = 34_000;
 const MAX_VISION_PAGES = 10;
 const VISION_TARGET_WIDTH = 860;
 
-/**
- * Picks up to `limit` evenly-spaced pages across a page list so large scanned
- * chapters still stay under free-tier token & Vercel payload limits.
- */
 function sampleEvenly<T>(items: T[], limit: number): T[] {
   if (items.length <= limit) return items;
   const out: T[] = [];
@@ -136,7 +124,6 @@ export async function generateChapterCheatSheet(params: {
     throw new Error('This chapter has no PDF pages to summarize.');
   }
 
-  // Ensure the primary PDF document is available locally or from cloud
   const firstDoc = await getPdfDocument(pages[0].pdfId);
   if (!firstDoc) {
     throw new Error(
@@ -144,7 +131,6 @@ export async function generateChapterCheatSheet(params: {
     );
   }
 
-  // 1. Cheap text-first extraction (lowest token usage!)
   const { combinedText, avgCharsPerPage } = await extractTextFromPages(
     pages,
     onProgress
@@ -154,7 +140,6 @@ export async function generateChapterCheatSheet(params: {
   let images: Array<{ mimeType: string; data: string }> = [];
   let pagesAnalyzed = pages.length;
 
-  // 2. Vision fallback for scanned textbooks with little/no embedded text
   if (avgCharsPerPage < 65) {
     extractionMode = 'vision';
     images = await renderPagesAsJpegs(pages, onProgress);
@@ -164,7 +149,7 @@ export async function generateChapterCheatSheet(params: {
     }
   }
 
-  onProgress?.('Extracting key formulas, rules & takeaways...');
+  onProgress?.('Structuring formulas, tables & study notes...');
 
   let accessToken: string | null = null;
   if (supabase) {
@@ -204,7 +189,7 @@ export async function generateChapterCheatSheet(params: {
     error?: string;
     subject?: string;
     summary?: string;
-    cards?: CheatSheetCard[];
+    blocks?: CheatSheetBlock[];
     modelUsed?: string;
     usage?: {
       promptTokens: number;
@@ -220,7 +205,8 @@ export async function generateChapterCheatSheet(params: {
   return {
     subject: payload.subject || 'Study Notes',
     summary: payload.summary || '',
-    cards: payload.cards ?? [],
+    blocks: payload.blocks ?? [],
+    pageRangeLabel,
     modelUsed: payload.modelUsed,
     usage: payload.usage,
     extractionMode,
@@ -228,107 +214,64 @@ export async function generateChapterCheatSheet(params: {
   };
 }
 
-const CATEGORY_NOTE_COLORS: Record<CheatSheetCategory, string> = {
-  formula: '#fef9c3', // warm yellow
-  grammar: '#fef9c3', // warm yellow
-  vocab: '#dcfce7',   // soft mint
-  concept: '#e0f2fe', // soft sky
-  tip: '#fce7f3',     // soft blush
-};
-
-function estimateNoteHeight(text: string, width: number, fontSize: number): number {
-  const charsPerLine = Math.max(22, Math.floor((width - 28) / (fontSize * 0.56)));
-  const lines = text.split('\n');
-  let visualLines = 0;
-  for (const line of lines) {
-    visualLines += Math.max(1, Math.ceil(line.length / charsPerLine));
-  }
-  const lineHeight = fontSize * 1.48;
-  return Math.max(116, Math.min(460, Math.round(visualLines * lineHeight + 48)));
-}
-
 /**
- * Lays out selected cheat-sheet cards cleanly in the chapter's right-hand
- * Margin Notes column without overlapping existing notes.
+ * Computes default placement for a chapter's Reference Sheet inside its right-hand
+ * Margin Notes column, expanding the chapter width if the margin is narrow.
  */
-export function buildMarginNotesForCheatSheet(params: {
-  chapter: ChapterFrame;
-  chapterPages: PdfPageNode[];
-  existingNotes: TextNote[];
-  cards: CheatSheetCard[];
-  variant: 'sticky' | 'text';
-}): {
-  notes: TextNote[];
-  chapterSizePatch?: { id: string; width: number; height: number };
+export function computeCheatSheetMarginPlacement(
+  chapter: ChapterFrame,
+  chapterPages: PdfPageNode[]
+): {
+  marginX: number;
+  marginY: number;
+  marginWidth: number;
+  neededChapterWidth: number;
 } {
-  const { chapter, chapterPages, existingNotes, cards, variant } = params;
-
   let rightmostPage = chapter.x + 44;
   for (const p of chapterPages) {
     if (p.x + p.width > rightmostPage) rightmostPage = p.x + p.width;
   }
 
-  const marginStartX = rightmostPage + 52;
-  const availableWidth = chapter.x + chapter.width - marginStartX - 24;
-  const cardWidth = Math.max(296, Math.min(340, availableWidth > 280 ? availableWidth : 310));
-  const neededChapterWidth = Math.max(
-    chapter.width,
-    marginStartX + cardWidth + 32 - chapter.x
-  );
-
-  // Stack neatly below any existing notes already sitting in this chapter's margin column
-  let cursorY = chapter.y + 104;
-  for (const n of existingNotes) {
-    const inSameChapterY =
-      n.y >= chapter.y && n.y <= chapter.y + chapter.height + 120;
-    const inMarginColumn = n.x + n.width >= marginStartX - 20 && n.x <= marginStartX + cardWidth + 40;
-    if (inSameChapterY && inMarginColumn) {
-      cursorY = Math.max(cursorY, n.y + n.height + 18);
-    }
-  }
-
-  const isText = variant === 'text';
-  const fontSize = isText ? 14 : 13;
-  const created: TextNote[] = [];
-
-  for (const card of cards) {
-    const body = `${card.title}\n${card.bullets.map((b) => `• ${b}`).join('\n')}`;
-    const height = estimateNoteHeight(body, cardWidth, fontSize);
-
-    created.push({
-      id: createId(),
-      x: marginStartX,
-      y: cursorY,
-      width: cardWidth,
-      height,
-      text: body,
-      color: isText ? '#192821' : CATEGORY_NOTE_COLORS[card.category] ?? '#fef9c3',
-      variant,
-      fontSize,
-    });
-
-    cursorY += height + 18;
-  }
-
-  const neededChapterHeight = Math.max(
-    chapter.height,
-    cursorY + 36 - chapter.y
-  );
-
-  const needsResize =
-    neededChapterWidth > chapter.width + 2 ||
-    neededChapterHeight > chapter.height + 2;
+  const marginX = rightmostPage + 52 - chapter.x;
+  const marginY = 104;
+  const availableWidth = chapter.width - marginX - 24;
+  const marginWidth = Math.max(340, Math.min(400, availableWidth > 320 ? availableWidth : 368));
+  const neededChapterWidth = Math.max(chapter.width, marginX + marginWidth + 28);
 
   return {
-    notes: created,
-    ...(needsResize
-      ? {
-          chapterSizePatch: {
-            id: chapter.id,
-            width: Math.round(neededChapterWidth),
-            height: Math.round(neededChapterHeight),
-          },
-        }
-      : {}),
+    marginX: Math.round(marginX),
+    marginY,
+    marginWidth: Math.round(marginWidth),
+    neededChapterWidth: Math.round(neededChapterWidth),
+  };
+}
+
+export function buildChapterCheatSheetRecord(params: {
+  result: ChapterCheatSheetResult;
+  selectedBlocks: CheatSheetBlock[];
+  chapter: ChapterFrame;
+  chapterPages: PdfPageNode[];
+  pinnedToMargin: boolean;
+}): {
+  cheatSheet: ChapterCheatSheet;
+  neededChapterWidth: number;
+} {
+  const { result, selectedBlocks, chapter, chapterPages, pinnedToMargin } = params;
+  const placement = computeCheatSheetMarginPlacement(chapter, chapterPages);
+
+  return {
+    cheatSheet: {
+      subject: result.subject,
+      summary: result.summary,
+      blocks: selectedBlocks,
+      generatedAt: Date.now(),
+      pageRangeLabel: result.pageRangeLabel,
+      pinnedToMargin,
+      collapsed: false,
+      marginX: chapter.cheatSheet?.marginX ?? placement.marginX,
+      marginY: chapter.cheatSheet?.marginY ?? placement.marginY,
+      marginWidth: chapter.cheatSheet?.marginWidth ?? placement.marginWidth,
+    },
+    neededChapterWidth: pinnedToMargin ? placement.neededChapterWidth : chapter.width,
   };
 }

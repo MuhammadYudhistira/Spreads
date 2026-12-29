@@ -12,6 +12,7 @@ import {
   type BoardExportBundle,
   type BoardMeta,
   type Camera,
+  type ChapterCheatSheet,
   type ChapterFrame,
   type PdfMeta,
   type PdfPageNode,
@@ -204,6 +205,16 @@ interface BoardState {
   updateChapter: (
     id: string,
     patch: Partial<Pick<ChapterFrame, 'title' | 'color' | 'x' | 'y' | 'width' | 'height'>>,
+    recordHistory?: boolean
+  ) => void;
+  setChapterCheatSheet: (
+    chapterId: string,
+    cheatSheet: ChapterCheatSheet | undefined,
+    minWidth?: number
+  ) => void;
+  updateChapterCheatSheet: (
+    chapterId: string,
+    patch: Partial<ChapterCheatSheet>,
     recordHistory?: boolean
   ) => void;
   moveChapterWithContents: (
@@ -1348,6 +1359,35 @@ export const useBoardStore = create<BoardState>((set, get) => {
         (prev) => ({
           ...prev,
           chapters: prev.chapters.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+        }),
+        recordHistory
+      );
+    },
+
+    setChapterCheatSheet: (chapterId, cheatSheet, minWidth) => {
+      commitContent((prev) => ({
+        ...prev,
+        chapters: prev.chapters.map((c) =>
+          c.id === chapterId
+            ? {
+                ...c,
+                cheatSheet,
+                width: minWidth ? Math.max(c.width, minWidth) : c.width,
+              }
+            : c
+        ),
+      }));
+    },
+
+    updateChapterCheatSheet: (chapterId, patch, recordHistory = false) => {
+      commitContent(
+        (prev) => ({
+          ...prev,
+          chapters: prev.chapters.map((c) =>
+            c.id === chapterId && c.cheatSheet
+              ? { ...c, cheatSheet: { ...c.cheatSheet, ...patch } }
+              : c
+          ),
         }),
         recordHistory
       );

@@ -8,16 +8,43 @@ interface SummarizeRequestBody {
   images?: Array<{ mimeType?: string; data: string }>;
 }
 
-interface CheatSheetCard {
-  title: string;
-  category: 'formula' | 'grammar' | 'vocab' | 'concept' | 'tip';
-  bullets: string[];
+interface CheatSheetFormulaItem {
+  expression: string;
+  meaning: string;
+  example?: string;
 }
+
+type CheatSheetBlock =
+  | {
+      id: string;
+      kind: 'formula';
+      title: string;
+      items: CheatSheetFormulaItem[];
+    }
+  | {
+      id: string;
+      kind: 'table';
+      title: string;
+      headers: string[];
+      rows: string[][];
+    }
+  | {
+      id: string;
+      kind: 'bullets';
+      title: string;
+      items: string[];
+    }
+  | {
+      id: string;
+      kind: 'callout';
+      title: string;
+      items: string[];
+    };
 
 interface ChapterCheatSheetResponse {
   subject: string;
   summary: string;
-  cards: CheatSheetCard[];
+  blocks: CheatSheetBlock[];
   modelUsed?: string;
   usage?: {
     promptTokens: number;
@@ -28,7 +55,6 @@ interface ChapterCheatSheetResponse {
 
 const MAX_TEXT_CHARS = 36_000;
 const MAX_IMAGES = 10;
-const VALID_CATEGORIES = new Set(['formula', 'grammar', 'vocab', 'concept', 'tip']);
 
 function getHeader(
   headers: Record<string, string | string[] | undefined> | undefined,
@@ -59,7 +85,6 @@ async function verifySupabaseUser(authHeader: string | null): Promise<{
     ''
   ).trim();
 
-  // If Supabase is not configured on this deployment, allow local/dev usage
   if (!supabaseUrl || !supabaseKey) {
     return { ok: true };
   }
@@ -102,14 +127,15 @@ async function verifySupabaseUser(authHeader: string | null): Promise<{
   if (allowlistRaw) {
     const allowed = allowlistRaw
       .split(',')
-      .map((s) => s.trim().toLowerCase())
+      .map((s: string) => s.trim().toLowerCase())
       .filter(Boolean);
     const email = (user.email || '').toLowerCase();
     if (!email || !allowed.includes(email)) {
       return {
         ok: false,
         status: 403,
-        error: 'AI summaries are currently restricted to the owner of this Spreads workspace.',
+        error:
+          'AI summaries are currently restricted to allowed accounts on this Spreads workspace.',
       };
     }
   }
@@ -120,25 +146,30 @@ async function verifySupabaseUser(authHeader: string | null): Promise<{
 function buildSystemInstruction(outputLanguage: 'auto' | 'en' | 'id'): string {
   const langRule =
     outputLanguage === 'en'
-      ? 'Write explanations and card titles in concise English while preserving exact original terms, equations, or foreign-language expressions from the chapter.'
+      ? 'Write explanations, headings, and meanings in crisp English while keeping exact original formulas, symbols, or foreign-language phrases verbatim.'
       : outputLanguage === 'id'
-        ? 'Write explanations and card titles in concise Indonesian (Bahasa Indonesia) while preserving exact original terms, math formulas, or foreign-language expressions (e.g. Korean/English grammar) from the chapter.'
-        : 'Match the primary explanation language of the chapter (or English if mixed), while preserving exact formulas, symbols, and foreign-language expressions verbatim.';
+        ? 'Write explanations, headings, and meanings in crisp Indonesian (Bahasa Indonesia) while keeping exact original formulas, symbols, or foreign-language phrases (e.g. Korean/English grammar) verbatim.'
+        : 'Match the primary explanation language of the chapter (or English if mixed), while keeping exact original formulas, symbols, and foreign-language expressions verbatim.';
 
   return [
-    'You are a concise, high-signal textbook study assistant creating margin cheat-sheet cards for a student.',
+    'You design high-signal, print-quality study reference cheat sheets for textbook chapters.',
     langRule,
-    'Detect the subject automatically and extract ONLY the most important, high-yield study items:',
-    '- Math / Physics / Chemistry: exact formulas, equations, variable meanings, laws, and key conditions.',
-    '- Languages (English, Korean, Japanese, etc.): grammar formulas/patterns (e.g. V3 / past participle, verb endings, particles), conjugation rules, core vocabulary, and 1 short example per rule.',
-    '- Theory / Biology / History / CS / Economics: key definitions, frameworks, cause-and-effect, dates, or common exam traps.',
-    'Rules:',
-    '- Return strictly valid JSON matching this schema:',
-    '  {"subject":"string","summary":"1-2 sentence overview","cards":[{"title":"string","category":"formula|grammar|vocab|concept|tip","bullets":["short bullet"]}]}',
-    '- Produce 2 to 4 focused cards. Each card should have 3 to 7 crisp, scannable bullets (no fluff or long paragraphs).',
-    '- Use plain Unicode math symbols (×, ÷, √, ², ³, ≠, ≤, ≥, →, ∑, π, θ) instead of raw LaTeX backslashes so cards read cleanly as plain notes.',
-    '- Never invent formulas or facts not supported by the chapter material.',
+    'Auto-detect the subject and pick the cleanest mix of structured blocks (2 to 5 blocks total):',
+    '1. kind="formula": For math/science equations OR language grammar patterns (e.g. "have / has + V3", "N + 이에요 / 예요", "a² + b² = c²"). Each item has { "expression", "meaning", "example" (optional short 1-line example) }.',
+    '2. kind="table": Compact 2- or 3-column lookup tables for key vocabulary, irregular verb forms (e.g. ["V1","V2","V3"] or ["Term","Meaning","Example"]), symbols/units, or comparisons. Keep 4 to 10 high-value rows.',
+    '3. kind="bullets": Crisp key takeaways, definitions, or step-by-step rules (3 to 6 short bullets).',
+    '4. kind="callout": A short "Watch out" block for common mistakes, exceptions, or exam traps (2 to 4 crisp points).',
+    'Output strictly valid JSON matching this schema:',
+    '{"subject":"string","summary":"1-2 sentence overview","blocks":[...]}',
+    'Formatting rules:',
+    '- Use clean Unicode math symbols (×, ÷, √, ², ³, ≠, ≤, ≥, →, ∑, π, θ) instead of raw LaTeX backslashes.',
+    '- Keep every expression, cell, and bullet tight and scannable — never write long prose paragraphs.',
+    '- Only include facts, rules, or vocabulary grounded in the chapter material.',
   ].join('\n');
+}
+
+function makeBlockId(index: number): string {
+  return `blk_${Date.now().toString(36)}_${index}`;
 }
 
 function sanitizeResponse(raw: unknown): ChapterCheatSheetResponse {
@@ -150,34 +181,76 @@ function sanitizeResponse(raw: unknown): ChapterCheatSheetResponse {
   const summary =
     typeof obj.summary === 'string' && obj.summary.trim()
       ? obj.summary.trim().slice(0, 320)
-      : 'Key takeaways extracted from this chapter.';
+      : 'Key formulas, rules, and takeaways from this chapter.';
 
-  const rawCards = Array.isArray(obj.cards) ? obj.cards : [];
-  const cards: CheatSheetCard[] = [];
+  const rawBlocks = Array.isArray(obj.blocks) ? obj.blocks : [];
+  const blocks: CheatSheetBlock[] = [];
 
-  for (const item of rawCards.slice(0, 5)) {
+  for (let i = 0; i < Math.min(rawBlocks.length, 6); i++) {
+    const item = rawBlocks[i];
     if (!item || typeof item !== 'object') continue;
-    const c = item as Record<string, unknown>;
+    const b = item as Record<string, unknown>;
+    const kind = typeof b.kind === 'string' ? b.kind.toLowerCase() : '';
     const title =
-      typeof c.title === 'string' && c.title.trim()
-        ? c.title.trim().slice(0, 80)
-        : 'Key Points';
-    const rawCat = typeof c.category === 'string' ? c.category.toLowerCase() : 'concept';
-    const category = (
-      VALID_CATEGORIES.has(rawCat) ? rawCat : 'concept'
-    ) as CheatSheetCard['category'];
+      typeof b.title === 'string' && b.title.trim()
+        ? b.title.trim().slice(0, 80)
+        : 'Key Reference';
 
-    const bullets = (Array.isArray(c.bullets) ? c.bullets : [])
-      .filter((b): b is string => typeof b === 'string' && b.trim().length > 0)
-      .map((b) => b.replace(/^[•\-*]\s*/, '').trim())
-      .slice(0, 8);
-
-    if (bullets.length > 0) {
-      cards.push({ title, category, bullets });
+    if (kind === 'formula') {
+      const rawItems = Array.isArray(b.items) ? b.items : [];
+      const items: CheatSheetFormulaItem[] = [];
+      for (const fi of rawItems.slice(0, 8)) {
+        if (!fi || typeof fi !== 'object') continue;
+        const f = fi as Record<string, unknown>;
+        const expression =
+          typeof f.expression === 'string' ? f.expression.trim() : '';
+        const meaning = typeof f.meaning === 'string' ? f.meaning.trim() : '';
+        const example =
+          typeof f.example === 'string' && f.example.trim()
+            ? f.example.trim()
+            : undefined;
+        if (expression && meaning) {
+          items.push({ expression, meaning, ...(example ? { example } : {}) });
+        }
+      }
+      if (items.length > 0) {
+        blocks.push({ id: makeBlockId(i), kind: 'formula', title, items });
+      }
+    } else if (kind === 'table') {
+      const headers = (Array.isArray(b.headers) ? b.headers : [])
+        .filter((h): h is string => typeof h === 'string' && h.trim().length > 0)
+        .map((h) => h.trim().slice(0, 40))
+        .slice(0, 3);
+      const colCount = headers.length;
+      if (colCount >= 2) {
+        const rawRows = Array.isArray(b.rows) ? b.rows : [];
+        const rows: string[][] = [];
+        for (const r of rawRows.slice(0, 12)) {
+          if (!Array.isArray(r)) continue;
+          const cells = r
+            .slice(0, colCount)
+            .map((c) => (typeof c === 'string' ? c.trim() : String(c ?? '').trim()));
+          while (cells.length < colCount) cells.push('');
+          if (cells.some((c) => c.length > 0)) {
+            rows.push(cells);
+          }
+        }
+        if (rows.length > 0) {
+          blocks.push({ id: makeBlockId(i), kind: 'table', title, headers, rows });
+        }
+      }
+    } else if (kind === 'bullets' || kind === 'callout') {
+      const items = (Array.isArray(b.items) ? b.items : [])
+        .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        .map((x) => x.replace(/^[•\-*]\s*/, '').trim())
+        .slice(0, 8);
+      if (items.length > 0) {
+        blocks.push({ id: makeBlockId(i), kind, title, items });
+      }
     }
   }
 
-  return { subject, summary, cards };
+  return { subject, summary, blocks };
 }
 
 function parseJsonLoose(text: string): unknown {
@@ -244,7 +317,6 @@ async function discoverFlashModels(apiKey: string): Promise<string[]> {
         return !EXCLUDED_MODEL_PARTS.some((bad) => lower.includes(bad));
       });
 
-    // Rank: highest Gemini version first, stable before preview/exp, flash before flash-lite
     names.sort((a, b) => {
       const aVer = extractModelVersionScore(a);
       const bVer = extractModelVersionScore(b);
@@ -326,9 +398,9 @@ export default async function handler(
     | { inline_data: { mime_type: string; data: string } }
   > = [
     {
-      text: `Create a high-yield study cheat sheet for chapter "${chapterTitle}"${
+      text: `Create a structured study reference cheat sheet for chapter "${chapterTitle}"${
         pageRangeLabel ? ` (${pageRangeLabel})` : ''
-      }. Focus on exact formulas, grammar rules, key vocabulary, or must-know concepts.`,
+      }. Include formula/grammar pattern blocks, compact lookup tables (e.g. vocab, V1/V2/V3, symbols), key concepts, and watch-out traps where relevant.`,
     },
   ];
 
@@ -352,9 +424,9 @@ export default async function handler(
   const initialModels = [
     ...(customModel ? [customModel] : []),
     'gemini-flash-latest',
+    'gemini-flash-lite-latest',
     'gemini-2.5-flash',
     'gemini-2.5-flash-lite',
-    'gemini-flash-lite-latest',
   ].filter((m, idx, arr) => arr.indexOf(m) === idx);
 
   const triedModels = new Set<string>();
@@ -385,7 +457,7 @@ export default async function handler(
           contents: [{ role: 'user', parts }],
           generationConfig: {
             temperature: 0.25,
-            maxOutputTokens: 1400,
+            maxOutputTokens: 1800,
             responseMimeType: 'application/json',
           },
         }),
@@ -402,7 +474,6 @@ export default async function handler(
           lastError = `AI request failed (${geminiRes.status}): ${errPayload.slice(0, 200)}`;
         }
 
-        // If static model names are deprecated (404) or rate-limited (429/503), discover active Flash models live!
         if (
           geminiRes.status === 429 ||
           geminiRes.status === 404 ||
@@ -445,8 +516,8 @@ export default async function handler(
       }
 
       const parsed = sanitizeResponse(parseJsonLoose(rawOutput));
-      if (parsed.cards.length === 0) {
-        lastError = 'Could not extract structured key points from these pages.';
+      if (parsed.blocks.length === 0) {
+        lastError = 'Could not extract structured study sections from these pages.';
         continue;
       }
 

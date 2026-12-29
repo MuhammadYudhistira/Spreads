@@ -51,6 +51,52 @@ export interface Stroke {
   bbox: BBox;
 }
 
+export interface CheatSheetFormulaItem {
+  expression: string;
+  meaning: string;
+  example?: string;
+}
+
+export type CheatSheetBlock =
+  | {
+      id: string;
+      kind: 'formula';
+      title: string;
+      items: CheatSheetFormulaItem[];
+    }
+  | {
+      id: string;
+      kind: 'table';
+      title: string;
+      headers: string[];
+      rows: string[][];
+    }
+  | {
+      id: string;
+      kind: 'bullets';
+      title: string;
+      items: string[];
+    }
+  | {
+      id: string;
+      kind: 'callout';
+      title: string;
+      items: string[];
+    };
+
+export interface ChapterCheatSheet {
+  subject: string;
+  summary: string;
+  blocks: CheatSheetBlock[];
+  generatedAt: number;
+  pageRangeLabel?: string;
+  pinnedToMargin: boolean;
+  collapsed?: boolean;
+  marginX?: number;
+  marginY?: number;
+  marginWidth?: number;
+}
+
 export interface ChapterFrame {
   id: string;
   title: string;
@@ -62,6 +108,7 @@ export interface ChapterFrame {
   pdfId?: string;
   pageStart?: number;
   pageEnd?: number;
+  cheatSheet?: ChapterCheatSheet;
 }
 
 export interface PdfPageNode {

@@ -15,6 +15,7 @@ import { PdfImportModal } from './components/PdfImportModal';
 import { ExportModal } from './components/ExportModal';
 import { ShareModal } from './components/ShareModal';
 import { SummarizeChapterModal } from './components/SummarizeChapterModal';
+import { CheatSheetDrawer } from './components/CheatSheetDrawer';
 import { SharedDeskBanner } from './components/SharedDeskBanner';
 import type { ChapterFrame } from './types/board';
 import { MobileReviewBar } from './components/MobileReviewBar';
@@ -41,6 +42,8 @@ export const App: React.FC = () => {
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [chapterToSummarize, setChapterToSummarize] =
     useState<ChapterFrame | null>(null);
+  const [cheatSheetDrawerChapterId, setCheatSheetDrawerChapterId] =
+    useState<string | null>(null);
   const [droppedFile, setDroppedFile] = useState<File | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [loadingShared, setLoadingShared] = useState(false);
@@ -179,6 +182,7 @@ export const App: React.FC = () => {
           setPdfModalOpen(true);
         }}
         onSummarizeChapter={(ch) => setChapterToSummarize(ch)}
+        onOpenCheatSheet={(ch) => setCheatSheetDrawerChapterId(ch.id)}
       />
 
       {view === 'shared' ? (
@@ -201,10 +205,14 @@ export const App: React.FC = () => {
         onOpenExport={() => setExportModalOpen(true)}
         onOpenShare={() => setShareModalOpen(true)}
         onSummarizeChapter={(ch) => setChapterToSummarize(ch)}
+        onOpenCheatSheet={(ch) => setCheatSheetDrawerChapterId(ch.id)}
         onExitShared={handleExitShared}
       />
 
-      <MobileReviewBar viewport={viewport} />
+      <MobileReviewBar
+        viewport={viewport}
+        onOpenCheatSheet={(ch) => setCheatSheetDrawerChapterId(ch.id)}
+      />
 
       <ZoomControls viewport={viewport} />
 
@@ -230,9 +238,18 @@ export const App: React.FC = () => {
           <SummarizeChapterModal
             chapter={chapterToSummarize}
             onClose={() => setChapterToSummarize(null)}
+            onSaved={(chapterId, openInReader) => {
+              if (openInReader) setCheatSheetDrawerChapterId(chapterId);
+            }}
           />
         </>
       )}
+
+      <CheatSheetDrawer
+        chapterId={cheatSheetDrawerChapterId}
+        onClose={() => setCheatSheetDrawerChapterId(null)}
+        onRegenerate={(ch) => setChapterToSummarize(ch)}
+      />
 
       <ToastBar />
 

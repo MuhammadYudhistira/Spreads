@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  BookMarked,
   ChevronLeft,
   ChevronRight,
   Columns2,
@@ -18,12 +19,14 @@ import {
   HIGHLIGHTER_COLORS,
   NOTE_COLORS,
   PEN_COLORS,
+  type ChapterFrame,
 } from '../types/board';
 import { useBoardStore } from '../store/boardStore';
 import { screenToWorld } from '../utils/geometry';
 
 interface MobileReviewBarProps {
   viewport: { width: number; height: number };
+  onOpenCheatSheet?: (chapter: ChapterFrame) => void;
 }
 
 const MOBILE_PEN_SIZES = [
@@ -32,7 +35,10 @@ const MOBILE_PEN_SIZES = [
   { label: 'Bold', value: 4.0, dot: 8 },
 ];
 
-export const MobileReviewBar: React.FC<MobileReviewBarProps> = ({ viewport }) => {
+export const MobileReviewBar: React.FC<MobileReviewBarProps> = ({
+  viewport,
+  onOpenCheatSheet,
+}) => {
   const view = useBoardStore((s) => s.view);
   const reviewMode = useBoardStore((s) => s.reviewMode);
   const camera = useBoardStore((s) => s.camera);
@@ -543,6 +549,21 @@ export const MobileReviewBar: React.FC<MobileReviewBarProps> = ({ viewport }) =>
                 )}
                 <span>{includeMargin ? '+Notes' : 'Page'}</span>
               </button>
+
+              {activePageChapter?.cheatSheet && onOpenCheatSheet && (
+                <>
+                  <div className="w-px h-4 bg-[#e7ece8] mx-0.5" />
+                  <button
+                    type="button"
+                    title="Open chapter cheat sheet & self-quiz"
+                    onClick={() => onOpenCheatSheet(activePageChapter)}
+                    className="flex items-center gap-1 px-2 h-7 rounded-[6px] bg-[#ebf3ee] text-[#2f5040] active:bg-[#dcebe1] text-[11px] font-semibold transition-colors cursor-pointer"
+                  >
+                    <BookMarked className="w-3.5 h-3.5" />
+                    <span>Sheet</span>
+                  </button>
+                </>
+              )}
             </>
           ) : (
             <>

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  BookMarked,
   BookOpen,
   Check,
   Download,
@@ -36,6 +37,7 @@ interface ChapterSidebarProps {
   onOpenExport: () => void;
   onOpenShare: () => void;
   onSummarizeChapter?: (chapter: ChapterFrame) => void;
+  onOpenCheatSheet?: (chapter: ChapterFrame) => void;
   onExitShared?: () => void;
 }
 
@@ -45,6 +47,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
   onOpenExport,
   onOpenShare,
   onSummarizeChapter,
+  onOpenCheatSheet,
   onExitShared,
 }) => {
   const sidebarOpen = useBoardStore((s) => s.sidebarOpen);
@@ -401,7 +404,21 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
                       </span>
                     ) : null}
                   </button>
-                  {!isSharedView && hasPages && onSummarizeChapter && (
+                  {ch.cheatSheet && onOpenCheatSheet ? (
+                    <button
+                      type="button"
+                      title="Open chapter cheat sheet & self-quiz"
+                      onClick={() => {
+                        onOpenCheatSheet(ch);
+                        if (window.innerWidth < 768) {
+                          setSidebarOpen(false);
+                        }
+                      }}
+                      className="mr-1.5 p-1.5 rounded-[5px] text-[#3b624f] bg-[#ebf3ee]/70 hover:bg-[#dcebe1] hover:text-[#192821] transition-colors cursor-pointer shrink-0"
+                    >
+                      <BookMarked className="w-3.5 h-3.5" />
+                    </button>
+                  ) : !isSharedView && hasPages && onSummarizeChapter ? (
                     <button
                       type="button"
                       title="Generate AI chapter cheat sheet"
@@ -415,7 +432,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
                     >
                       <Sparkles className="w-3.5 h-3.5" />
                     </button>
-                  )}
+                  ) : null}
                 </div>
               );
             })}

@@ -1,5 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { GripVertical, Maximize2, Pencil, Sparkles, Trash2 } from 'lucide-react';
+import {
+  BookMarked,
+  GripVertical,
+  Maximize2,
+  Pencil,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import { useBoardStore } from '../store/boardStore';
 import {
   arrowHitsPoint,
@@ -39,19 +46,23 @@ import type {
   StrokePoint,
 } from '../types/board';
 import { StickyNoteCard } from './StickyNoteCard';
+import { CanvasCheatSheetCard } from './CanvasCheatSheetCard';
 import { StudioDialog } from './StudioDialog';
 import { SpreadsLogo } from './SpreadsLogo';
+import { computeCheatSheetMarginPlacement } from '../ai/summarizeService';
 
 interface WhiteboardCanvasProps {
   onViewportSizeChange?: (size: { width: number; height: number }) => void;
   onRequestPdfImport?: () => void;
   onSummarizeChapter?: (chapter: ChapterFrame) => void;
+  onOpenCheatSheet?: (chapter: ChapterFrame) => void;
 }
 
 export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
   onViewportSizeChange,
   onRequestPdfImport,
   onSummarizeChapter,
+  onOpenCheatSheet,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -91,6 +102,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
   const addShape = useBoardStore((s) => s.addShape);
   const updateShape = useBoardStore((s) => s.updateShape);
   const updateChapter = useBoardStore((s) => s.updateChapter);
+  const updateChapterCheatSheet = useBoardStore((s) => s.updateChapterCheatSheet);
   const moveChapterWithContents = useBoardStore((s) => s.moveChapterWithContents);
   const deleteChapter = useBoardStore((s) => s.deleteChapter);
   const pushHistorySnapshot = useBoardStore((s) => s.pushHistorySnapshot);
@@ -2098,9 +2110,23 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
                   </span>
                 )}
 
+                {ch.cheatSheet && onOpenCheatSheet && (
+                  <button
+                    type="button"
+                    title="Open chapter cheat sheet & self-quiz"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => onOpenCheatSheet(ch)}
+                    className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#ebf3ee] hover:bg-[#dcebe1] text-[#2f5040] text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
+                  >
+                    <BookMarked className="w-3 h-3" />
+                    <span>Sheet</span>
+                  </button>
+                )}
+
                 {!isReadOnly && (
                   <>
-                    {onSummarizeChapter &&
+                    {!ch.cheatSheet &&
+                      onSummarizeChapter &&
                       content.pages.some((p) => p.chapterId === ch.id) && (
                         <button
                           type="button"
@@ -2157,6 +2183,40 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
                 </div>
               )}
             </React.Fragment>
+          );
+        })}
+
+        {/* Pinned Chapter Cheat Sheet Reference Plates */}
+        {visibleChapters.map((ch) => {
+          if (!ch.cheatSheet?.pinnedToMargin) return null;
+          const chPages = content.pages.filter((p) => p.chapterId === ch.id);
+          const defaults = computeCheatSheetMarginPlacement(ch, chPages);
+          return (
+            <CanvasCheatSheetCard
+              key={`sheet-${ch.id}`}
+              chapter={ch}
+              camera={camera}
+              interactive={isReadOnly || tool === 'select' || tool === 'pan'}
+              isReadOnly={isReadOnly}
+              defaultMarginX={defaults.marginX}
+              defaultMarginY={defaults.marginY}
+              defaultWidth={defaults.marginWidth}
+              onDragStartSnapshot={() => pushHistorySnapshot()}
+              onUpdatePosition={(marginX, marginY) =>
+                updateChapterCheatSheet(ch.id, { marginX, marginY }, false)
+              }
+              onUpdateWidth={(marginWidth) =>
+                updateChapterCheatSheet(ch.id, { marginWidth }, false)
+              }
+              onToggleCollapsed={() =>
+                updateChapterCheatSheet(
+                  ch.id,
+                  { collapsed: !ch.cheatSheet?.collapsed },
+                  false
+                )
+              }
+              onOpenReader={() => onOpenCheatSheet?.(ch)}
+            />
           );
         })}
 
