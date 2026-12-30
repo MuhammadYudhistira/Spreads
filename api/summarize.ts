@@ -55,7 +55,7 @@ interface ChapterCheatSheetResponse {
 }
 
 const MAX_TEXT_CHARS = 36_000;
-const MAX_IMAGES = 10;
+const MAX_IMAGES = 12; // Up to 12 stitched 2-up spreads (= 24 textbook pages) in 1 request
 
 function getHeader(
   headers: Record<string, string | string[] | undefined> | undefined,
@@ -401,7 +401,7 @@ export default async function handler(
     {
       text: `Create a structured study reference cheat sheet for chapter "${chapterTitle}"${
         pageRangeLabel ? ` (${pageRangeLabel})` : ''
-      }. Include formula/grammar pattern blocks, compact lookup tables (e.g. vocab, V1/V2/V3, symbols), key concepts, and watch-out traps where relevant.`,
+      }. Note: each attached image may contain 2 consecutive textbook pages stitched side-by-side (left page, then right page) — read both pages carefully. Include formula/grammar pattern blocks, compact lookup tables (e.g. vocab, V1/V2/V3, symbols), key concepts, and watch-out traps where relevant.`,
     },
   ];
 

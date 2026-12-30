@@ -362,13 +362,14 @@ export const SummarizeChapterModal: React.FC<SummarizeChapterModalProps> = ({
                 </div>
               </div>
 
-              {selectedPages.length > 8 && !result && !loading && (
+              {selectedPages.length > 24 && !result && !loading && (
                 <div className="flex items-start gap-2 px-3 py-2 rounded-[6px] bg-[#ebf3ee]/70 border border-[#c4dccd] text-[11.5px] text-[#2f5040]">
                   <FileText className="w-3.5 h-3.5 mt-0.5 shrink-0" />
                   <span>
                     Text PDFs read all {selectedPages.length} pages cleanly. For
-                    scanned image PDFs, Spreads samples up to 8 key pages to keep
-                    generation fast and free — narrow the range above for dense sections.
+                    scanned image PDFs, Spreads stitches up to 24 pages (12
+                    spreads) in one request — narrow the range above for extra-long
+                    chapters.
                   </span>
                 </div>
               )}

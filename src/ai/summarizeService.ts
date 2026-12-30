@@ -33,8 +33,10 @@ export interface ChapterCheatSheetResult {
 }
 
 const MAX_TEXT_CHARS = 34_000;
-const MAX_VISION_PAGES = 8;
-const VISION_TARGET_WIDTH = 768;
+const MAX_VISION_PAGES = 24; // Stitched 2-up into up to 12 spread images in 1 request
+const SPREAD_PAGE_WIDTH = 640; // Crisp per-page width inside a 1288px 2-up spread
+const SPREAD_GUTTER = 8;
+const MAX_VISION_BASE64_BYTES = 3_200_000; // Safe headroom under Vercel's 4.5 MB body limit
 const CLIENT_REQUEST_TIMEOUT_MS = 62_000;
 
 function sampleEvenly<T>(items: T[], limit: number): T[] {
@@ -92,52 +94,113 @@ async function extractTextFromPages(
   };
 }
 
-async function renderPagesAsJpegs(
+async function renderPageToCanvas(
+  pageNode: PdfPageNode,
+  targetWidth: number
+): Promise<HTMLCanvasElement | null> {
+  const doc = await getPdfDocument(pageNode.pdfId);
+  if (!doc || pageNode.pageNumber < 1 || pageNode.pageNumber > doc.numPages) {
+    return null;
+  }
+
+  const pdfPage = await doc.getPage(pageNode.pageNumber);
+  const baseVp = pdfPage.getViewport({ scale: 1 });
+  const scale = Math.min(1.5, targetWidth / Math.max(1, baseVp.width));
+  const vp = pdfPage.getViewport({ scale });
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.floor(vp.width));
+  canvas.height = Math.max(1, Math.floor(vp.height));
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await pdfPage.render({ canvasContext: ctx, viewport: vp }).promise;
+  return canvas;
+}
+
+/**
+ * Stitches pairs of scanned pages side-by-side into crisp 2-up spreads so an entire
+ * 18–24 page scanned chapter fits cleanly inside 1 single AI request (<3.2 MB).
+ */
+async function renderStitchedSpreadJpegs(
   pages: PdfPageNode[],
   signal?: AbortSignal,
   onProgress?: (update: SummaryProgressUpdate) => void
-): Promise<Array<{ mimeType: string; data: string }>> {
-  const sampled = sampleEvenly(pages, MAX_VISION_PAGES);
+): Promise<{
+  images: Array<{ mimeType: string; data: string }>;
+  pagesIncluded: number;
+}> {
+  const selected = sampleEvenly(pages, MAX_VISION_PAGES);
+  const totalSpreads = Math.ceil(selected.length / 2);
   const images: Array<{ mimeType: string; data: string }> = [];
+  let pagesIncluded = 0;
+  let totalBase64Len = 0;
 
-  for (let i = 0; i < sampled.length; i++) {
+  for (let i = 0; i < selected.length; i += 2) {
     if (signal?.aborted) {
       throw new DOMException('Cancelled', 'AbortError');
     }
-    const p = sampled[i];
-    const ratio = (i + 1) / Math.max(1, sampled.length);
+    const leftNode = selected[i];
+    const rightNode = selected[i + 1] ?? null;
+    const spreadIdx = Math.floor(i / 2) + 1;
+    const ratio = spreadIdx / Math.max(1, totalSpreads);
+
     onProgress?.({
       step: 'reading',
-      label: `Preparing scanned page ${p.pageNumber} for AI vision`,
-      detail: `Image ${i + 1} of ${sampled.length} (no text layer detected)`,
-      percent: Math.round(28 + ratio * 16),
+      label: rightNode
+        ? `Stitching pages ${leftNode.pageNumber} & ${rightNode.pageNumber}`
+        : `Preparing page ${leftNode.pageNumber}`,
+      detail: `Spread ${spreadIdx} of ${totalSpreads} (${selected.length} scanned pages total)`,
+      percent: Math.round(24 + ratio * 22),
     });
-    const doc = await getPdfDocument(p.pdfId);
-    if (!doc || p.pageNumber < 1 || p.pageNumber > doc.numPages) continue;
 
-    const pdfPage = await doc.getPage(p.pageNumber);
-    const baseVp = pdfPage.getViewport({ scale: 1 });
-    const scale = Math.min(1.4, VISION_TARGET_WIDTH / Math.max(1, baseVp.width));
-    const vp = pdfPage.getViewport({ scale });
+    const leftCanvas = await renderPageToCanvas(leftNode, SPREAD_PAGE_WIDTH);
+    const rightCanvas = rightNode
+      ? await renderPageToCanvas(rightNode, SPREAD_PAGE_WIDTH)
+      : null;
 
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.floor(vp.width));
-    canvas.height = Math.max(1, Math.floor(vp.height));
-    const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) continue;
+    if (!leftCanvas && !rightCanvas) continue;
 
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    await pdfPage.render({ canvasContext: ctx, viewport: vp }).promise;
+    let spreadCanvas: HTMLCanvasElement;
+    if (leftCanvas && rightCanvas) {
+      const out = document.createElement('canvas');
+      out.width = leftCanvas.width + SPREAD_GUTTER + rightCanvas.width;
+      out.height = Math.max(leftCanvas.height, rightCanvas.height);
+      const ctx = out.getContext('2d', { alpha: false });
+      if (!ctx) continue;
+      ctx.fillStyle = '#e7ece8';
+      ctx.fillRect(0, 0, out.width, out.height);
+      ctx.drawImage(leftCanvas, 0, 0);
+      ctx.drawImage(rightCanvas, leftCanvas.width + SPREAD_GUTTER, 0);
+      spreadCanvas = out;
+      pagesIncluded += 2;
+    } else {
+      spreadCanvas = (leftCanvas ?? rightCanvas)!;
+      pagesIncluded += 1;
+    }
 
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.68);
-    const base64 = dataUrl.split(',')[1];
-    if (base64) {
+    // Adaptive JPEG quality keeps total upload safely below Vercel's 4.5 MB limit
+    const remainingSpreads = Math.max(1, totalSpreads - spreadIdx + 1);
+    const remainingBudget = MAX_VISION_BASE64_BYTES - totalBase64Len;
+    const perSpreadBudget = remainingBudget / remainingSpreads;
+    const quality = perSpreadBudget < 190_000 ? 0.56 : 0.68;
+
+    let dataUrl = spreadCanvas.toDataURL('image/jpeg', quality);
+    let base64 = dataUrl.split(',')[1] ?? '';
+    if (base64.length > 340_000) {
+      dataUrl = spreadCanvas.toDataURL('image/jpeg', 0.52);
+      base64 = dataUrl.split(',')[1] ?? '';
+    }
+
+    if (base64 && totalBase64Len + base64.length <= MAX_VISION_BASE64_BYTES) {
       images.push({ mimeType: 'image/jpeg', data: base64 });
+      totalBase64Len += base64.length;
     }
   }
 
-  return images;
+  return { images, pagesIncluded };
 }
 
 export async function generateChapterCheatSheet(params: {
@@ -185,8 +248,9 @@ export async function generateChapterCheatSheet(params: {
 
   if (avgCharsPerPage < 65) {
     extractionMode = 'vision';
-    images = await renderPagesAsJpegs(pages, signal, onProgress);
-    pagesAnalyzed = images.length;
+    const stitched = await renderStitchedSpreadJpegs(pages, signal, onProgress);
+    images = stitched.images;
+    pagesAnalyzed = stitched.pagesIncluded;
     if (images.length === 0 && !combinedText) {
       throw new Error('Could not read any pages from this chapter.');
     }
@@ -200,7 +264,7 @@ export async function generateChapterCheatSheet(params: {
     step: 'ai',
     label:
       extractionMode === 'vision'
-        ? `Analyzing ${pagesAnalyzed} scanned pages with Gemini...`
+        ? `Analyzing all ${pagesAnalyzed} pages (${images.length} spreads) with Gemini...`
         : `Analyzing ${pagesAnalyzed} pages with Gemini...`,
     detail:
       speed === 'fast'
