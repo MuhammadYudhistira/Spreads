@@ -1,7 +1,7 @@
 {
   "functions": {
     "api/summarize.ts": {
-      "maxDuration": 60
+      "maxDuration": 300
     }
   }
 }

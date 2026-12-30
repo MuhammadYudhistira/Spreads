@@ -100,14 +100,15 @@ export const SummarizeChapterModal: React.FC<SummarizeChapterModalProps> = ({
       setElapsedSec(sec);
       setProgress((prev) => {
         if (prev.step !== 'ai') return prev;
-        // Gently ease from 48% up to 91% over ~40s so the bar never freezes
-        const target = Math.min(91, Math.round(48 + 43 * (1 - Math.exp(-sec / 18))));
+        // Gently ease from 46% up to 92% scaled to the selected mode so the bar never freezes
+        const tau = speedMode === 'fast' ? 14 : 65;
+        const target = Math.min(92, Math.round(46 + 46 * (1 - Math.exp(-sec / tau))));
         if (target <= prev.percent) return prev;
         return { ...prev, percent: target };
       });
     }, 500);
     return () => window.clearInterval(id);
-  }, [loading]);
+  }, [loading, speedMode]);
 
   // Abort any in-flight request if modal unmounts
   useEffect(() => {
@@ -229,13 +230,19 @@ export const SummarizeChapterModal: React.FC<SummarizeChapterModalProps> = ({
   const aiStageHint =
     progress.step !== 'ai'
       ? progress.detail
-      : elapsedSec >= 28
-        ? 'Primary model was busy — automatically switching to faster Flash Lite...'
-        : elapsedSec >= 14
-          ? 'Still working — organizing formulas, tables, and watch-out traps...'
-          : elapsedSec >= 6
-            ? 'Reading textbook content and pulling the highest-yield rules...'
-            : progress.detail;
+      : speedMode === 'fast'
+        ? elapsedSec >= 20
+          ? 'Almost ready — finalizing your study sheet...'
+          : elapsedSec >= 8
+            ? 'Extracting formulas, vocabulary, and key rules...'
+            : progress.detail
+        : elapsedSec >= 120
+          ? 'Deep analysis almost finished — building final structured sheet...'
+          : elapsedSec >= 55
+            ? 'Still working cleanly — reviewing every page for grammar, formulas & tables...'
+            : elapsedSec >= 18
+              ? 'Extracting exact rules, examples, and common mistakes (usually 1–3 min)...'
+              : progress.detail;
 
   return (
     <div
@@ -346,7 +353,7 @@ export const SummarizeChapterModal: React.FC<SummarizeChapterModalProps> = ({
 
                 <div>
                   <label className="block text-[11px] font-semibold text-[#576a60] mb-1.5">
-                    Speed
+                    Quality
                   </label>
                   <select
                     value={speedMode}
@@ -356,8 +363,8 @@ export const SummarizeChapterModal: React.FC<SummarizeChapterModalProps> = ({
                     }
                     className="w-full px-2.5 py-1.5 text-xs font-medium text-[#192821] bg-white border border-[#d8e0da] rounded-[5px] focus:outline-none focus:border-[#3b624f]"
                   >
-                    <option value="balanced">Balanced (best detail)</option>
-                    <option value="fast">Fast (~5–15s, Flash Lite)</option>
+                    <option value="balanced">Best quality (1–3 min)</option>
+                    <option value="fast">Fast (~10–25s)</option>
                   </select>
                 </div>
               </div>

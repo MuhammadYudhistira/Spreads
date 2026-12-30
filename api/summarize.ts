@@ -445,8 +445,8 @@ export default async function handler(
     if (triedModels.has(model)) continue;
     triedModels.add(model);
 
-    // Keep each attempt bounded so a stalled model falls back cleanly well within 60s
-    const timeoutMs = triedModels.size === 1 ? 28_000 : 26_000;
+    // Give thorough mode nearly the full 5-minute Vercel Hobby maxDuration (300s)
+    const timeoutMs = preferFast ? 120_000 : 290_000;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -467,7 +467,7 @@ export default async function handler(
           generationConfig: {
             temperature: 0.25,
             // Generous cap so reasoning/thinking tokens never truncate JSON mid-response
-            maxOutputTokens: 3200,
+            maxOutputTokens: 4096,
             responseMimeType: 'application/json',
           },
         }),

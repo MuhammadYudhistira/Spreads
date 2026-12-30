@@ -34,10 +34,10 @@ export interface ChapterCheatSheetResult {
 
 const MAX_TEXT_CHARS = 34_000;
 const MAX_VISION_PAGES = 24; // Stitched 2-up into up to 12 spread images in 1 request
-const SPREAD_PAGE_WIDTH = 640; // Crisp per-page width inside a 1288px 2-up spread
+const SPREAD_PAGE_WIDTH = 700; // Crisp per-page width inside a 1408px 2-up spread
 const SPREAD_GUTTER = 8;
 const MAX_VISION_BASE64_BYTES = 3_200_000; // Safe headroom under Vercel's 4.5 MB body limit
-const CLIENT_REQUEST_TIMEOUT_MS = 62_000;
+const CLIENT_REQUEST_TIMEOUT_MS = 300_000; // 5-minute timeout matching Vercel 300s maxDuration
 
 function sampleEvenly<T>(items: T[], limit: number): T[] {
   if (items.length <= limit) return items;
@@ -268,9 +268,9 @@ export async function generateChapterCheatSheet(params: {
         : `Analyzing ${pagesAnalyzed} pages with Gemini...`,
     detail:
       speed === 'fast'
-        ? 'Fast mode (usually 5–15 seconds)'
-        : 'Usually 10–30 seconds (auto-switches to faster model if busy)',
-    percent: 48,
+        ? 'Fast mode (usually 10–25 seconds)'
+        : 'Thorough mode — typically 1–3 minutes for full scanned chapters',
+    percent: 46,
   });
 
   let accessToken: string | null = null;
@@ -322,7 +322,7 @@ export async function generateChapterCheatSheet(params: {
     }
     if (timedOut) {
       throw new Error(
-        'The AI took too long to respond (over 60s). Try switching to Fast mode or selecting 5–8 pages at a time.'
+        'The AI took longer than 5 minutes to respond. Try Fast mode or split the chapter into two page ranges.'
       );
     }
     throw err;
