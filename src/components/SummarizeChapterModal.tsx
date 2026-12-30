@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookMarked,
@@ -8,6 +8,7 @@ import {
   Pin,
   Sparkles,
   X,
+  Zap,
 } from 'lucide-react';
 import { useBoardStore } from '../store/boardStore';
 import { useAuthStore } from '../store/authStore';
@@ -16,6 +17,8 @@ import {
   generateChapterCheatSheet,
   type ChapterCheatSheetResult,
   type SummaryOutputLanguage,
+  type SummaryProgressUpdate,
+  type SummarySpeedMode,
 } from '../ai/summarizeService';
 import type { ChapterFrame } from '../types/board';
 import { CheatSheetBlocksView } from './CheatSheetBlocksView';
@@ -24,6 +27,12 @@ interface SummarizeChapterModalProps {
   chapter: ChapterFrame | null;
   onClose: () => void;
   onSaved?: (chapterId: string, openedInReader: boolean) => void;
+}
+
+function formatElapsed(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
 }
 
 export const SummarizeChapterModal: React.FC<SummarizeChapterModalProps> = ({
@@ -51,25 +60,61 @@ export const SummarizeChapterModal: React.FC<SummarizeChapterModalProps> = ({
   const [endPage, setEndPage] = useState(maxPage);
   const [outputLanguage, setOutputLanguage] =
     useState<SummaryOutputLanguage>('auto');
+  const [speedMode, setSpeedMode] = useState<SummarySpeedMode>('balanced');
   const [pinToMargin, setPinToMargin] = useState(true);
 
   const [loading, setLoading] = useState(false);
-  const [progressText, setProgressText] = useState('');
+  const [progress, setProgress] = useState<SummaryProgressUpdate>({
+    step: 'reading',
+    label: 'Opening chapter pages...',
+    percent: 4,
+  });
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ChapterCheatSheetResult | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
+  const abortRef = useRef<AbortController | null>(null);
+
   useEffect(() => {
     if (!chapter) return;
+    abortRef.current?.abort();
+    abortRef.current = null;
     setStartPage(minPage);
     setEndPage(maxPage);
     setPinToMargin(chapter.cheatSheet?.pinnedToMargin ?? true);
     setLoading(false);
-    setProgressText('');
+    setElapsedSec(0);
     setError(null);
     setResult(null);
     setSelectedIds(new Set());
   }, [chapter, minPage, maxPage]);
+
+  // Live elapsed timer + gentle asymptotic progress advancement while waiting on Gemini
+  useEffect(() => {
+    if (!loading) return;
+    setElapsedSec(0);
+    const startedAt = Date.now();
+    const id = window.setInterval(() => {
+      const sec = Math.floor((Date.now() - startedAt) / 1000);
+      setElapsedSec(sec);
+      setProgress((prev) => {
+        if (prev.step !== 'ai') return prev;
+        // Gently ease from 48% up to 91% over ~40s so the bar never freezes
+        const target = Math.min(91, Math.round(48 + 43 * (1 - Math.exp(-sec / 18))));
+        if (target <= prev.percent) return prev;
+        return { ...prev, percent: target };
+      });
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [loading]);
+
+  // Abort any in-flight request if modal unmounts
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
 
   if (!chapter) return null;
 
@@ -81,30 +126,63 @@ export const SummarizeChapterModal: React.FC<SummarizeChapterModalProps> = ({
 
   const needsSignIn = isAuthConfigured && !authUser;
 
-  const handleGenerate = async () => {
+  const handleCancelOrClose = () => {
+    if (loading) {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      setLoading(false);
+      setError(null);
+      return;
+    }
+    onClose();
+  };
+
+  const handleGenerate = async (overrideSpeed?: SummarySpeedMode) => {
     if (selectedPages.length === 0) {
       setError('Pick at least one page in this chapter.');
       return;
     }
+    const activeSpeed = overrideSpeed ?? speedMode;
+    if (overrideSpeed) setSpeedMode(overrideSpeed);
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setLoading(true);
     setError(null);
-    setProgressText('Inspecting chapter pages...');
+    setProgress({
+      step: 'reading',
+      label: 'Opening chapter PDF...',
+      percent: 4,
+    });
+
     try {
       const generated = await generateChapterCheatSheet({
         chapterTitle: chapter.title,
         pages: selectedPages,
         outputLanguage,
-        onProgress: setProgressText,
+        speed: activeSpeed,
+        signal: controller.signal,
+        onProgress: setProgress,
       });
       setResult(generated);
       setSelectedIds(new Set(generated.blocks.map((b) => b.id)));
     } catch (err) {
+      if (
+        err instanceof DOMException && err.name === 'AbortError'
+      ) {
+        // User cancelled cleanly
+        return;
+      }
       setError(
         err instanceof Error ? err.message : 'Could not generate cheat sheet.'
       );
     } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
       setLoading(false);
-      setProgressText('');
     }
   };
 
@@ -145,6 +223,20 @@ export const SummarizeChapterModal: React.FC<SummarizeChapterModalProps> = ({
     onSaved?.(savedChapterId, !pinToMargin);
   };
 
+  const stepIndex =
+    progress.step === 'reading' ? 0 : progress.step === 'ai' ? 1 : 2;
+
+  const aiStageHint =
+    progress.step !== 'ai'
+      ? progress.detail
+      : elapsedSec >= 28
+        ? 'Primary model was busy — automatically switching to faster Flash Lite...'
+        : elapsedSec >= 14
+          ? 'Still working — organizing formulas, tables, and watch-out traps...'
+          : elapsedSec >= 6
+            ? 'Reading textbook content and pulling the highest-yield rules...'
+            : progress.detail;
+
   return (
     <div
       className="fixed inset-0 z-50 bg-[#192821]/40 backdrop-blur-[2px] flex items-center justify-center p-4"
@@ -171,9 +263,9 @@ export const SummarizeChapterModal: React.FC<SummarizeChapterModalProps> = ({
           </div>
           <button
             type="button"
-            disabled={loading}
-            onClick={onClose}
-            className="p-1.5 rounded-[6px] text-[#83948b] hover:text-[#192821] hover:bg-[#e7ece8]/70 cursor-pointer disabled:opacity-40"
+            onClick={handleCancelOrClose}
+            title={loading ? 'Cancel generation' : 'Close'}
+            className="p-1.5 rounded-[6px] text-[#83948b] hover:text-[#192821] hover:bg-[#e7ece8]/70 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -189,10 +281,10 @@ export const SummarizeChapterModal: React.FC<SummarizeChapterModalProps> = ({
           ) : (
             <>
               {/* Options Strip */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-[8px] bg-[#f9f8f4] border border-[#e7ece8]">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-[8px] bg-[#f9f8f4] border border-[#e7ece8]">
                 <div>
                   <label className="block text-[11px] font-semibold text-[#576a60] mb-1.5">
-                    Pages to analyze
+                    Pages
                   </label>
                   <div className="flex items-center gap-1.5">
                     <input
@@ -209,7 +301,7 @@ export const SummarizeChapterModal: React.FC<SummarizeChapterModalProps> = ({
                           )
                         )
                       }
-                      className="w-16 px-2 py-1 text-xs font-medium text-[#192821] bg-white border border-[#d8e0da] rounded-[5px] focus:outline-none focus:border-[#3b624f] tabular-nums"
+                      className="w-14 px-2 py-1 text-xs font-medium text-[#192821] bg-white border border-[#d8e0da] rounded-[5px] focus:outline-none focus:border-[#3b624f] tabular-nums"
                     />
                     <span className="text-xs text-[#83948b]">to</span>
                     <input
@@ -226,9 +318,9 @@ export const SummarizeChapterModal: React.FC<SummarizeChapterModalProps> = ({
                           )
                         )
                       }
-                      className="w-16 px-2 py-1 text-xs font-medium text-[#192821] bg-white border border-[#d8e0da] rounded-[5px] focus:outline-none focus:border-[#3b624f] tabular-nums"
+                      className="w-14 px-2 py-1 text-xs font-medium text-[#192821] bg-white border border-[#d8e0da] rounded-[5px] focus:outline-none focus:border-[#3b624f] tabular-nums"
                     />
-                    <span className="text-[11px] text-[#83948b] tabular-nums ml-0.5">
+                    <span className="text-[11px] text-[#83948b] tabular-nums">
                       ({selectedPages.length}p)
                     </span>
                   </div>
@@ -236,7 +328,7 @@ export const SummarizeChapterModal: React.FC<SummarizeChapterModalProps> = ({
 
                 <div>
                   <label className="block text-[11px] font-semibold text-[#576a60] mb-1.5">
-                    Explanation language
+                    Language
                   </label>
                   <select
                     value={outputLanguage}
@@ -246,20 +338,37 @@ export const SummarizeChapterModal: React.FC<SummarizeChapterModalProps> = ({
                     }
                     className="w-full px-2.5 py-1.5 text-xs font-medium text-[#192821] bg-white border border-[#d8e0da] rounded-[5px] focus:outline-none focus:border-[#3b624f]"
                   >
-                    <option value="auto">Auto (match chapter)</option>
-                    <option value="en">English explanations</option>
-                    <option value="id">Indonesian (Bahasa Indonesia)</option>
+                    <option value="auto">Auto (match book)</option>
+                    <option value="en">English</option>
+                    <option value="id">Indonesian</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#576a60] mb-1.5">
+                    Speed
+                  </label>
+                  <select
+                    value={speedMode}
+                    disabled={loading}
+                    onChange={(e) =>
+                      setSpeedMode(e.target.value as SummarySpeedMode)
+                    }
+                    className="w-full px-2.5 py-1.5 text-xs font-medium text-[#192821] bg-white border border-[#d8e0da] rounded-[5px] focus:outline-none focus:border-[#3b624f]"
+                  >
+                    <option value="balanced">Balanced (best detail)</option>
+                    <option value="fast">Fast (~5–15s, Flash Lite)</option>
                   </select>
                 </div>
               </div>
 
-              {selectedPages.length > 10 && !result && (
+              {selectedPages.length > 8 && !result && !loading && (
                 <div className="flex items-start gap-2 px-3 py-2 rounded-[6px] bg-[#ebf3ee]/70 border border-[#c4dccd] text-[11.5px] text-[#2f5040]">
                   <FileText className="w-3.5 h-3.5 mt-0.5 shrink-0" />
                   <span>
                     Text PDFs read all {selectedPages.length} pages cleanly. For
-                    scanned image PDFs, Spreads samples up to 10 key pages to stay
-                    fast and free — narrow the range above for dense sections.
+                    scanned image PDFs, Spreads samples up to 8 key pages to keep
+                    generation fast and free — narrow the range above for dense sections.
                   </span>
                 </div>
               )}
@@ -275,22 +384,112 @@ export const SummarizeChapterModal: React.FC<SummarizeChapterModalProps> = ({
               )}
 
               {error && (
-                <div className="flex items-start gap-2 px-3 py-2.5 rounded-[6px] bg-rose-50 border border-rose-200 text-xs text-rose-800">
-                  <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-rose-600" />
-                  <span>{error}</span>
+                <div className="flex items-start justify-between gap-3 px-3.5 py-2.5 rounded-[6px] bg-rose-50 border border-rose-200 text-xs text-rose-800">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-rose-600" />
+                    <span>{error}</span>
+                  </div>
+                  {speedMode !== 'fast' && !loading && (
+                    <button
+                      type="button"
+                      onClick={() => void handleGenerate('fast')}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-[5px] bg-white border border-rose-200 hover:bg-rose-100/60 text-rose-900 font-semibold whitespace-nowrap cursor-pointer shrink-0"
+                    >
+                      <Zap className="w-3 h-3" />
+                      Try Fast
+                    </button>
+                  )}
                 </div>
               )}
 
-              {/* Loading State */}
+              {/* Live Multi-Step Progress View (never looks frozen) */}
               {loading && (
-                <div className="py-10 flex flex-col items-center justify-center gap-2.5 text-center">
-                  <Loader2 className="w-6 h-6 text-[#3b624f] animate-spin" />
-                  <p className="text-sm font-medium text-[#192821]">
-                    {progressText || 'Building your chapter cheat sheet...'}
-                  </p>
-                  <p className="text-[11.5px] text-[#83948b]">
-                    Organizing formulas, grammar patterns, tables, and watch-out traps...
-                  </p>
+                <div className="rounded-[9px] border border-[#dce4de] bg-[#f9f8f4] p-4 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Loader2 className="w-4 h-4 text-[#3b624f] animate-spin shrink-0" />
+                      <span className="text-[13px] font-semibold text-[#192821] truncate">
+                        {progress.label}
+                      </span>
+                    </div>
+                    <span className="text-xs font-medium text-[#576a60] tabular-nums shrink-0">
+                      {formatElapsed(elapsedSec)}
+                    </span>
+                  </div>
+
+                  {/* Smooth Progress Bar */}
+                  <div className="h-1.5 w-full rounded-full bg-[#e3eae5] overflow-hidden">
+                    <div
+                      style={{ width: `${Math.max(4, Math.min(100, progress.percent))}%` }}
+                      className="h-full rounded-full bg-[#3b624f] transition-[width] duration-500 ease-out"
+                    />
+                  </div>
+
+                  {/* 3-Step Checklist */}
+                  <div className="space-y-2">
+                    {[
+                      {
+                        title: 'Read chapter pages',
+                        sub:
+                          stepIndex === 0
+                            ? progress.detail || `Scanning ${selectedPages.length} pages locally`
+                            : `${selectedPages.length} pages prepared`,
+                      },
+                      {
+                        title: 'Extract formulas, grammar & lookup tables',
+                        sub:
+                          stepIndex === 1
+                            ? aiStageHint
+                            : stepIndex > 1
+                              ? 'AI response received'
+                              : 'Waiting to send to Gemini',
+                      },
+                      {
+                        title: 'Format study reference sheet',
+                        sub:
+                          stepIndex === 2
+                            ? 'Organizing sections for preview...'
+                            : 'Ready in a moment',
+                      },
+                    ].map((s, idx) => {
+                      const done = idx < stepIndex;
+                      const active = idx === stepIndex;
+                      return (
+                        <div
+                          key={s.title}
+                          className={`flex items-start gap-2.5 text-xs ${
+                            done || active ? 'text-[#192821]' : 'text-[#8a9b92]'
+                          }`}
+                        >
+                          <span
+                            className={`mt-0.5 w-4 h-4 rounded-full flex items-center justify-center shrink-0 ${
+                              done
+                                ? 'bg-[#3b624f] text-white'
+                                : active
+                                  ? 'border-2 border-[#3b624f] bg-white'
+                                  : 'border border-[#c8d4cc] bg-white'
+                            }`}
+                          >
+                            {done ? (
+                              <Check className="w-2.5 h-2.5" />
+                            ) : active ? (
+                              <span className="w-1.5 h-1.5 rounded-full bg-[#3b624f] animate-pulse" />
+                            ) : null}
+                          </span>
+                          <div className="min-w-0">
+                            <div className={active ? 'font-semibold' : 'font-medium'}>
+                              {s.title}
+                            </div>
+                            {s.sub && (
+                              <div className="text-[11px] text-[#6c7e74] mt-0.5">
+                                {s.sub}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 
@@ -325,7 +524,7 @@ export const SummarizeChapterModal: React.FC<SummarizeChapterModalProps> = ({
                   </div>
 
                   {result.summary && (
-                    <p className="text-[12.5px] text-[#3f5248] leading-relaxed bg-[#f9f8f4] border border-[#e7ece8] rounded-[6px] px-3 py-2">
+                    <p className="text-[12.5px] text-[#3f5248] leading-relaxed">
                       {result.summary}
                     </p>
                   )}
@@ -387,18 +586,17 @@ export const SummarizeChapterModal: React.FC<SummarizeChapterModalProps> = ({
         <div className="flex items-center justify-between gap-2 px-5 py-3 border-t border-[#e7ece8] bg-[#f9f8f4]">
           <button
             type="button"
-            disabled={loading}
-            onClick={onClose}
-            className="px-3 py-1.5 rounded-[6px] text-xs font-medium text-[#576a60] hover:text-[#192821] hover:bg-[#e7ece8]/70 cursor-pointer disabled:opacity-40"
+            onClick={handleCancelOrClose}
+            className="px-3 py-1.5 rounded-[6px] text-xs font-medium text-[#576a60] hover:text-[#192821] hover:bg-[#e7ece8]/70 cursor-pointer"
           >
-            Cancel
+            {loading ? 'Cancel generation' : 'Cancel'}
           </button>
 
           <div className="flex items-center gap-2">
-            {result && (
+            {result && !loading && (
               <button
                 type="button"
-                disabled={loading || needsSignIn}
+                disabled={needsSignIn}
                 onClick={() => void handleGenerate()}
                 className="px-3 py-1.5 rounded-[6px] border border-[#d8e0da] bg-white hover:bg-[#f3f4f0] text-xs font-medium text-[#3f5248] cursor-pointer disabled:opacity-40"
               >
@@ -414,12 +612,12 @@ export const SummarizeChapterModal: React.FC<SummarizeChapterModalProps> = ({
                 className="flex items-center gap-1.5 px-4 py-1.5 rounded-[6px] bg-[#3b624f] hover:bg-[#2f5040] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                Generate cheat sheet
+                {loading ? 'Generating...' : 'Generate cheat sheet'}
               </button>
             ) : (
               <button
                 type="button"
-                disabled={selectedIds.size === 0}
+                disabled={loading || selectedIds.size === 0}
                 onClick={handleSaveCheatSheet}
                 className="flex items-center gap-1.5 px-4 py-1.5 rounded-[6px] bg-[#3b624f] hover:bg-[#2f5040] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40"
               >

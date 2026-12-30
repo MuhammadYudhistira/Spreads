@@ -4,6 +4,7 @@ interface SummarizeRequestBody {
   chapterTitle?: string;
   pageRangeLabel?: string;
   outputLanguage?: 'auto' | 'en' | 'id';
+  speed?: 'balanced' | 'fast';
   text?: string;
   images?: Array<{ mimeType?: string; data: string }>;
 }
@@ -421,11 +422,13 @@ export default async function handler(
   }
 
   const customModel = (process.env.GEMINI_MODEL || '').trim();
-  // Stick cleanly to the 2 active aliases (Flash -> Flash Lite fallback only on 429/503/404)
+  const preferFast = body.speed === 'fast';
+  // Stick cleanly to the 2 active aliases (Flash <-> Flash Lite fallback on 429/503/404/timeout)
   const initialModels = [
     ...(customModel ? [customModel] : []),
-    'gemini-flash-latest',
-    'gemini-flash-lite-latest',
+    ...(preferFast
+      ? ['gemini-flash-lite-latest', 'gemini-flash-latest']
+      : ['gemini-flash-latest', 'gemini-flash-lite-latest']),
   ].filter((m, idx, arr) => arr.indexOf(m) === idx);
 
   const triedModels = new Set<string>();
@@ -435,11 +438,17 @@ export default async function handler(
   let lastError = 'Gemini API request failed.';
   let lastStatus = 502;
   let rateLimitError: string | null = null;
+  let timedOutOnce = false;
 
   while (queue.length > 0) {
     const model = queue.shift()!;
     if (triedModels.has(model)) continue;
     triedModels.add(model);
+
+    // Keep each attempt bounded so a stalled model falls back cleanly well within 60s
+    const timeoutMs = triedModels.size === 1 ? 28_000 : 26_000;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -449,6 +458,7 @@ export default async function handler(
       const geminiRes = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           system_instruction: {
             parts: [{ text: buildSystemInstruction(outputLanguage) }],
@@ -457,11 +467,12 @@ export default async function handler(
           generationConfig: {
             temperature: 0.25,
             // Generous cap so reasoning/thinking tokens never truncate JSON mid-response
-            maxOutputTokens: 4096,
+            maxOutputTokens: 3200,
             responseMimeType: 'application/json',
           },
         }),
       });
+      clearTimeout(timer);
 
       if (!geminiRes.ok) {
         const errPayload = await geminiRes.text();
@@ -536,6 +547,17 @@ export default async function handler(
       });
       return;
     } catch (err) {
+      clearTimeout(timer);
+      const isAbort =
+        err instanceof Error &&
+        (err.name === 'AbortError' || err.message.toLowerCase().includes('aborted'));
+      if (isAbort) {
+        timedOutOnce = true;
+        lastStatus = 504;
+        lastError =
+          'AI took too long to respond. Try Fast mode or a smaller page range (e.g. 5–8 pages).';
+        continue;
+      }
       lastError =
         err instanceof Error ? err.message : 'Unexpected error calling Gemini API.';
       // Stop after 1 retry on unexpected parse/network error rather than fanning out across models
@@ -548,5 +570,7 @@ export default async function handler(
     return;
   }
 
-  res.status(lastStatus === 429 ? 429 : 502).json({ error: lastError });
+  res
+    .status(timedOutOnce ? 504 : lastStatus === 429 ? 429 : 502)
+    .json({ error: lastError });
 }

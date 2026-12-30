@@ -8,6 +8,14 @@ import type {
 } from '../types/board';
 
 export type SummaryOutputLanguage = 'auto' | 'en' | 'id';
+export type SummarySpeedMode = 'balanced' | 'fast';
+
+export interface SummaryProgressUpdate {
+  step: 'reading' | 'ai' | 'formatting';
+  label: string;
+  detail?: string;
+  percent: number;
+}
 
 export interface ChapterCheatSheetResult {
   subject: string;
@@ -25,8 +33,9 @@ export interface ChapterCheatSheetResult {
 }
 
 const MAX_TEXT_CHARS = 34_000;
-const MAX_VISION_PAGES = 10;
-const VISION_TARGET_WIDTH = 860;
+const MAX_VISION_PAGES = 8;
+const VISION_TARGET_WIDTH = 768;
+const CLIENT_REQUEST_TIMEOUT_MS = 62_000;
 
 function sampleEvenly<T>(items: T[], limit: number): T[] {
   if (items.length <= limit) return items;
@@ -40,14 +49,24 @@ function sampleEvenly<T>(items: T[], limit: number): T[] {
 
 async function extractTextFromPages(
   pages: PdfPageNode[],
-  onProgress?: (label: string) => void
+  signal?: AbortSignal,
+  onProgress?: (update: SummaryProgressUpdate) => void
 ): Promise<{ combinedText: string; avgCharsPerPage: number }> {
   const chunks: string[] = [];
   let totalChars = 0;
 
   for (let i = 0; i < pages.length; i++) {
+    if (signal?.aborted) {
+      throw new DOMException('Cancelled', 'AbortError');
+    }
     const p = pages[i];
-    onProgress?.(`Reading text on page ${p.pageNumber} (${i + 1}/${pages.length})...`);
+    const ratio = (i + 1) / Math.max(1, pages.length);
+    onProgress?.({
+      step: 'reading',
+      label: `Reading chapter text (page ${p.pageNumber})`,
+      detail: `${i + 1} of ${pages.length} pages scanned locally`,
+      percent: Math.round(6 + ratio * 22),
+    });
     const doc = await getPdfDocument(p.pdfId);
     if (!doc || p.pageNumber < 1 || p.pageNumber > doc.numPages) continue;
 
@@ -75,22 +94,30 @@ async function extractTextFromPages(
 
 async function renderPagesAsJpegs(
   pages: PdfPageNode[],
-  onProgress?: (label: string) => void
+  signal?: AbortSignal,
+  onProgress?: (update: SummaryProgressUpdate) => void
 ): Promise<Array<{ mimeType: string; data: string }>> {
   const sampled = sampleEvenly(pages, MAX_VISION_PAGES);
   const images: Array<{ mimeType: string; data: string }> = [];
 
   for (let i = 0; i < sampled.length; i++) {
+    if (signal?.aborted) {
+      throw new DOMException('Cancelled', 'AbortError');
+    }
     const p = sampled[i];
-    onProgress?.(
-      `Preparing scanned page ${p.pageNumber} (${i + 1}/${sampled.length})...`
-    );
+    const ratio = (i + 1) / Math.max(1, sampled.length);
+    onProgress?.({
+      step: 'reading',
+      label: `Preparing scanned page ${p.pageNumber} for AI vision`,
+      detail: `Image ${i + 1} of ${sampled.length} (no text layer detected)`,
+      percent: Math.round(28 + ratio * 16),
+    });
     const doc = await getPdfDocument(p.pdfId);
     if (!doc || p.pageNumber < 1 || p.pageNumber > doc.numPages) continue;
 
     const pdfPage = await doc.getPage(p.pageNumber);
     const baseVp = pdfPage.getViewport({ scale: 1 });
-    const scale = Math.min(1.5, VISION_TARGET_WIDTH / Math.max(1, baseVp.width));
+    const scale = Math.min(1.4, VISION_TARGET_WIDTH / Math.max(1, baseVp.width));
     const vp = pdfPage.getViewport({ scale });
 
     const canvas = document.createElement('canvas');
@@ -103,7 +130,7 @@ async function renderPagesAsJpegs(
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     await pdfPage.render({ canvasContext: ctx, viewport: vp }).promise;
 
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.68);
     const base64 = dataUrl.split(',')[1];
     if (base64) {
       images.push({ mimeType: 'image/jpeg', data: base64 });
@@ -117,12 +144,27 @@ export async function generateChapterCheatSheet(params: {
   chapterTitle: string;
   pages: PdfPageNode[];
   outputLanguage: SummaryOutputLanguage;
-  onProgress?: (label: string) => void;
+  speed?: SummarySpeedMode;
+  signal?: AbortSignal;
+  onProgress?: (update: SummaryProgressUpdate) => void;
 }): Promise<ChapterCheatSheetResult> {
-  const { chapterTitle, pages, outputLanguage, onProgress } = params;
+  const {
+    chapterTitle,
+    pages,
+    outputLanguage,
+    speed = 'balanced',
+    signal,
+    onProgress,
+  } = params;
   if (pages.length === 0) {
     throw new Error('This chapter has no PDF pages to summarize.');
   }
+
+  onProgress?.({
+    step: 'reading',
+    label: 'Opening chapter PDF...',
+    percent: 4,
+  });
 
   const firstDoc = await getPdfDocument(pages[0].pdfId);
   if (!firstDoc) {
@@ -133,6 +175,7 @@ export async function generateChapterCheatSheet(params: {
 
   const { combinedText, avgCharsPerPage } = await extractTextFromPages(
     pages,
+    signal,
     onProgress
   );
 
@@ -142,14 +185,29 @@ export async function generateChapterCheatSheet(params: {
 
   if (avgCharsPerPage < 65) {
     extractionMode = 'vision';
-    images = await renderPagesAsJpegs(pages, onProgress);
+    images = await renderPagesAsJpegs(pages, signal, onProgress);
     pagesAnalyzed = images.length;
     if (images.length === 0 && !combinedText) {
       throw new Error('Could not read any pages from this chapter.');
     }
   }
 
-  onProgress?.('Structuring formulas, tables & study notes...');
+  if (signal?.aborted) {
+    throw new DOMException('Cancelled', 'AbortError');
+  }
+
+  onProgress?.({
+    step: 'ai',
+    label:
+      extractionMode === 'vision'
+        ? `Analyzing ${pagesAnalyzed} scanned pages with Gemini...`
+        : `Analyzing ${pagesAnalyzed} pages with Gemini...`,
+    detail:
+      speed === 'fast'
+        ? 'Fast mode (usually 5–15 seconds)'
+        : 'Usually 10–30 seconds (auto-switches to faster model if busy)',
+    percent: 48,
+  });
 
   let accessToken: string | null = null;
   if (supabase) {
@@ -163,27 +221,62 @@ export async function generateChapterCheatSheet(params: {
       ? `p. ${pageNumbers[0]}`
       : `p. ${pageNumbers[0]}–${pageNumbers[pageNumbers.length - 1]}`;
 
-  const res = await fetch('/api/summarize', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-    },
-    body: JSON.stringify({
-      chapterTitle,
-      pageRangeLabel,
-      outputLanguage,
-      ...(extractionMode === 'text'
-        ? { text: combinedText }
-        : { text: combinedText || undefined, images }),
-    }),
-  });
+  // Combine user Cancel signal with a hard 62s client safety timeout
+  const requestController = new AbortController();
+  let timedOut = false;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    requestController.abort();
+  }, CLIENT_REQUEST_TIMEOUT_MS);
+  const onUserAbort = () => requestController.abort();
+  signal?.addEventListener('abort', onUserAbort, { once: true });
+
+  let res: Response;
+  try {
+    res = await fetch('/api/summarize', {
+      method: 'POST',
+      signal: requestController.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      },
+      body: JSON.stringify({
+        chapterTitle,
+        pageRangeLabel,
+        outputLanguage,
+        speed,
+        ...(extractionMode === 'text'
+          ? { text: combinedText }
+          : { text: combinedText || undefined, images }),
+      }),
+    });
+  } catch (err) {
+    clearTimeout(timeoutId);
+    signal?.removeEventListener('abort', onUserAbort);
+    if (signal?.aborted) {
+      throw new DOMException('Cancelled', 'AbortError');
+    }
+    if (timedOut) {
+      throw new Error(
+        'The AI took too long to respond (over 60s). Try switching to Fast mode or selecting 5–8 pages at a time.'
+      );
+    }
+    throw err;
+  }
+  clearTimeout(timeoutId);
+  signal?.removeEventListener('abort', onUserAbort);
 
   if (res.status === 404) {
     throw new Error(
       'AI endpoint (/api/summarize) is only active on Vercel deployments (or locally via "vercel dev").'
     );
   }
+
+  onProgress?.({
+    step: 'formatting',
+    label: 'Formatting formulas, tables & watch-out notes...',
+    percent: 94,
+  });
 
   const payload = (await res.json().catch(() => ({}))) as {
     error?: string;
@@ -199,6 +292,12 @@ export async function generateChapterCheatSheet(params: {
   };
 
   if (!res.ok) {
+    if (res.status === 504) {
+      throw new Error(
+        payload.error ||
+          'Request timed out. Try Fast mode or a smaller page range (5–8 pages).'
+      );
+    }
     throw new Error(payload.error || `Summary failed (HTTP ${res.status}).`);
   }
 
