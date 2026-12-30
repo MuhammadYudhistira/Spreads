@@ -20,6 +20,7 @@ const LAST_SYNCED_USER_KEY = 'spreads_last_auth_user_id';
 let authSubscribed = false;
 let cloudPushTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingPushDoc: BoardDocument | null = null;
+const inFlightPushPromises = new Set<Promise<void>>();
 let onSyncedCallback: (() => Promise<void> | void) | null = null;
 let onResetLocalCallback: (() => Promise<void> | void) | null = null;
 let realtimeChannel: RealtimeChannel | null = null;
@@ -272,7 +273,11 @@ export const useAuthStore = create<AuthState>((set, get) => {
         clearTimeout(cloudPushTimer);
         cloudPushTimer = null;
       }
-      // Flush any last unsaved edit to the outgoing account's cloud before clearing local storage
+      // Wait for any already-running cloud push AND flush any pending debounced edit
+      // before signing out & clearing local storage so recent imports/cheat sheets are never lost.
+      if (inFlightPushPromises.size > 0) {
+        await Promise.allSettled(Array.from(inFlightPushPromises));
+      }
       if (
         currentUser &&
         pendingPushDoc &&
@@ -361,23 +366,28 @@ export const useAuthStore = create<AuthState>((set, get) => {
       pendingPushDoc = doc;
       set({ syncState: 'syncing' });
       if (cloudPushTimer) clearTimeout(cloudPushTimer);
-      cloudPushTimer = setTimeout(async () => {
+      cloudPushTimer = setTimeout(() => {
         cloudPushTimer = null;
         pendingPushDoc = null;
         const currentUser = get().user;
         if (!currentUser) return;
-        try {
-          await pushBoardToCloud(currentUser.id, doc);
-          set({
-            syncState: 'synced',
-            lastSyncedAt: Date.now(),
-            syncError: null,
+        const job = pushBoardToCloud(currentUser.id, doc)
+          .then(() => {
+            set({
+              syncState: 'synced',
+              lastSyncedAt: Date.now(),
+              syncError: null,
+            });
+          })
+          .catch((err) => {
+            const msg = formatSyncError(err);
+            console.error('Background board push failed:', err);
+            set({ syncState: 'error', syncError: msg });
+          })
+          .finally(() => {
+            inFlightPushPromises.delete(job);
           });
-        } catch (err) {
-          const msg = formatSyncError(err);
-          console.error('Background board push failed:', err);
-          set({ syncState: 'error', syncError: msg });
-        }
+        inFlightPushPromises.add(job);
       }, 900);
     },
 
@@ -394,14 +404,20 @@ export const useAuthStore = create<AuthState>((set, get) => {
         return;
       }
       set({ syncState: 'syncing' });
-      try {
-        await pushBoardToCloud(user.id, doc);
-        set({ syncState: 'synced', lastSyncedAt: Date.now(), syncError: null });
-      } catch (err) {
-        const msg = formatSyncError(err);
-        console.error('Flush cloud push failed:', err);
-        set({ syncState: 'error', syncError: msg });
-      }
+      const job = pushBoardToCloud(user.id, doc)
+        .then(() => {
+          set({ syncState: 'synced', lastSyncedAt: Date.now(), syncError: null });
+        })
+        .catch((err) => {
+          const msg = formatSyncError(err);
+          console.error('Flush cloud push failed:', err);
+          set({ syncState: 'error', syncError: msg });
+        })
+        .finally(() => {
+          inFlightPushPromises.delete(job);
+        });
+      inFlightPushPromises.add(job);
+      await job;
     },
 
     cloudDeleteBoard: async (boardId, pdfIds) => {

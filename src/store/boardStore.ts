@@ -34,6 +34,8 @@ const MAX_ZOOM = 4.0;
 
 let contentSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let metaSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let cameraSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let hasPendingContentChanges = false;
 
 export interface ToastMessage {
   id: string;
@@ -236,16 +238,31 @@ interface BoardState {
   redo: () => void;
 }
 
+function scheduleCameraSave(boardId: string, camera: Camera) {
+  if (cameraSaveTimer) clearTimeout(cameraSaveTimer);
+  cameraSaveTimer = setTimeout(async () => {
+    cameraSaveTimer = null;
+    try {
+      await storageRepo.saveBoardCamera(boardId, camera);
+    } catch (err) {
+      console.error('Failed to save board camera:', err);
+    }
+  }, 450);
+}
+
 function scheduleContentSave(
   boardId: string,
   content: BoardContent,
   setStatus: (s: 'saved' | 'saving' | 'error') => void
 ) {
+  hasPendingContentChanges = true;
   setStatus('saving');
   if (contentSaveTimer) clearTimeout(contentSaveTimer);
   contentSaveTimer = setTimeout(async () => {
+    contentSaveTimer = null;
     try {
       await storageRepo.saveBoardContent(boardId, content);
+      hasPendingContentChanges = false;
       setStatus('saved');
     } catch (err) {
       console.error('Failed to save board content:', err);
@@ -295,6 +312,8 @@ export const useBoardStore = create<BoardState>((set, get) => {
       camera: state.camera,
       createdAt: state.createdAt,
       updatedAt: now,
+      isPublic: state.isPublic,
+      shareToken: state.shareToken,
       content: nextContent,
     });
   };
@@ -437,6 +456,11 @@ export const useBoardStore = create<BoardState>((set, get) => {
         clearTimeout(metaSaveTimer);
         metaSaveTimer = null;
       }
+      if (cameraSaveTimer) {
+        clearTimeout(cameraSaveTimer);
+        cameraSaveTimer = null;
+      }
+      hasPendingContentChanges = false;
 
       clearAllPdfCaches();
       clearCloudSyncMemoryCache();
@@ -468,36 +492,60 @@ export const useBoardStore = create<BoardState>((set, get) => {
 
     goHome: async () => {
       const state = get();
-      // Flush any pending unsaved board content & camera immediately before showing previews
       if (state.activeBoardId) {
-        if (contentSaveTimer) {
-          clearTimeout(contentSaveTimer);
-          contentSaveTimer = null;
+        if (cameraSaveTimer) {
+          clearTimeout(cameraSaveTimer);
+          cameraSaveTimer = null;
         }
-        if (metaSaveTimer) {
-          clearTimeout(metaSaveTimer);
-          metaSaveTimer = null;
-        }
-        const now = Date.now();
+        // Always persist latest camera locally WITHOUT bumping updatedAt
         try {
-          await storageRepo.saveBoardContent(state.activeBoardId, state.content);
-          await storageRepo.saveBoardMeta({
-            id: state.activeBoardId,
-            title: state.title,
-            camera: state.camera,
-            createdAt: state.createdAt,
-            updatedAt: now,
-          });
-          void useAuthStore.getState().flushCloudPush({
-            id: state.activeBoardId,
-            title: state.title,
-            camera: state.camera,
-            createdAt: state.createdAt,
-            updatedAt: now,
-            content: state.content,
-          });
+          await storageRepo.saveBoardCamera(state.activeBoardId, state.camera);
         } catch (err) {
-          console.error('Failed to flush active board:', err);
+          console.error('Failed to save camera on goHome:', err);
+        }
+
+        // Only flush content & push to cloud if there were actual unsaved edits
+        // (never bump updatedAt or overwrite cloud just for opening & closing a desk!)
+        const shouldFlushContent =
+          contentSaveTimer !== null ||
+          metaSaveTimer !== null ||
+          hasPendingContentChanges;
+
+        if (shouldFlushContent) {
+          if (contentSaveTimer) {
+            clearTimeout(contentSaveTimer);
+            contentSaveTimer = null;
+          }
+          if (metaSaveTimer) {
+            clearTimeout(metaSaveTimer);
+            metaSaveTimer = null;
+          }
+          hasPendingContentChanges = false;
+          const now = Math.max(state.updatedAt, Date.now());
+          try {
+            await storageRepo.saveBoardContent(state.activeBoardId, state.content);
+            await storageRepo.saveBoardMeta({
+              id: state.activeBoardId,
+              title: state.title,
+              camera: state.camera,
+              createdAt: state.createdAt,
+              updatedAt: now,
+              isPublic: state.isPublic,
+              shareToken: state.shareToken,
+            });
+            void useAuthStore.getState().flushCloudPush({
+              id: state.activeBoardId,
+              title: state.title,
+              camera: state.camera,
+              createdAt: state.createdAt,
+              updatedAt: now,
+              isPublic: state.isPublic,
+              shareToken: state.shareToken,
+              content: state.content,
+            });
+          } catch (err) {
+            console.error('Failed to flush active board:', err);
+          }
         }
       }
       const boardPreviews = await storageRepo.listBoardsWithContent();
@@ -631,6 +679,8 @@ export const useBoardStore = create<BoardState>((set, get) => {
         camera: state.camera,
         createdAt: state.createdAt,
         updatedAt: now,
+        isPublic: state.isPublic,
+        shareToken: state.shareToken,
       };
       set({
         title: clean,
@@ -775,14 +825,8 @@ export const useBoardStore = create<BoardState>((set, get) => {
         zoom: clamp(camera.zoom, MIN_ZOOM, MAX_ZOOM),
       };
       set({ camera: clamped });
-      if (state.activeBoardId) {
-        scheduleMetaSave({
-          id: state.activeBoardId,
-          title: state.title,
-          camera: clamped,
-          createdAt: state.createdAt,
-          updatedAt: Date.now(),
-        });
+      if (state.activeBoardId && state.view === 'board') {
+        scheduleCameraSave(state.activeBoardId, clamped);
       }
     },
 
@@ -1492,14 +1536,26 @@ export const useBoardStore = create<BoardState>((set, get) => {
       if (state.past.length === 0 || !state.activeBoardId) return;
       const previous = state.past[state.past.length - 1];
       const nextPast = state.past.slice(0, -1);
+      const now = Date.now();
       set({
         content: previous,
         past: nextPast,
         future: [state.content, ...state.future.slice(0, MAX_HISTORY - 1)],
+        updatedAt: now,
       });
       scheduleContentSave(state.activeBoardId, previous, (saveStatus) =>
         set({ saveStatus })
       );
+      useAuthStore.getState().scheduleCloudPush({
+        id: state.activeBoardId,
+        title: state.title,
+        camera: state.camera,
+        createdAt: state.createdAt,
+        updatedAt: now,
+        isPublic: state.isPublic,
+        shareToken: state.shareToken,
+        content: previous,
+      });
     },
 
     redo: () => {
@@ -1507,14 +1563,26 @@ export const useBoardStore = create<BoardState>((set, get) => {
       if (state.future.length === 0 || !state.activeBoardId) return;
       const next = state.future[0];
       const nextFuture = state.future.slice(1);
+      const now = Date.now();
       set({
         content: next,
         past: [...state.past, state.content],
         future: nextFuture,
+        updatedAt: now,
       });
       scheduleContentSave(state.activeBoardId, next, (saveStatus) =>
         set({ saveStatus })
       );
+      useAuthStore.getState().scheduleCloudPush({
+        id: state.activeBoardId,
+        title: state.title,
+        camera: state.camera,
+        createdAt: state.createdAt,
+        updatedAt: now,
+        isPublic: state.isPublic,
+        shareToken: state.shareToken,
+        content: next,
+      });
     },
   };
 });

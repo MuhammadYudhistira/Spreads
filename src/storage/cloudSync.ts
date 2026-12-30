@@ -52,17 +52,20 @@ export function clearCloudSyncMemoryCache(): void {
   inFlightPdfDownloads.clear();
 }
 
-function isBoardEmptyStarter(doc: BoardDocument): boolean {
-  const c = doc.content;
-  const isEmpty =
-    c.chapters.length === 0 &&
-    c.pages.length === 0 &&
-    c.strokes.length === 0 &&
-    c.notes.length === 0 &&
-    c.arrows.length === 0 &&
-    (c.shapes?.length ?? 0) === 0;
+function isBoardContentEmpty(content: BoardContent): boolean {
   return (
-    isEmpty &&
+    content.chapters.length === 0 &&
+    content.pages.length === 0 &&
+    content.strokes.length === 0 &&
+    content.notes.length === 0 &&
+    content.arrows.length === 0 &&
+    (content.shapes?.length ?? 0) === 0
+  );
+}
+
+function isBoardEmptyStarter(doc: BoardDocument): boolean {
+  return (
+    isBoardContentEmpty(doc.content) &&
     (doc.title === 'My First Desk' || doc.title === 'My First Spread')
   );
 }
@@ -175,15 +178,8 @@ export async function pushBoardToCloud(
   if (!supabase) return;
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
-  // Upload any newly added PDFs once (skipped if already uploaded)
-  for (const pdf of doc.content.pdfs) {
-    try {
-      await uploadPdfBlobToCloud(userId, pdf.id, pdf.fileName);
-    } catch (err) {
-      console.warn(`PDF upload deferred for ${pdf.fileName}:`, err);
-    }
-  }
-
+  // 1. Always persist board JSON (chapters, cheat sheets, notes, strokes, PDF refs) FIRST
+  // so study work is saved to Postgres within milliseconds even if a large PDF takes longer to upload.
   const { error } = await supabase.from('boards').upsert(
     {
       id: doc.id,
@@ -201,6 +197,15 @@ export async function pushBoardToCloud(
 
   if (error) {
     throw error;
+  }
+
+  // 2. Upload any newly added PDFs once (skipped if already uploaded or >50MB)
+  for (const pdf of doc.content.pdfs) {
+    try {
+      await uploadPdfBlobToCloud(userId, pdf.id, pdf.fileName);
+    } catch (err) {
+      console.warn(`PDF upload deferred for ${pdf.fileName}:`, err);
+    }
   }
 }
 
@@ -409,11 +414,21 @@ export async function syncAllBoardsWithCloud(
   let pulled = 0;
   let pushed = 0;
 
-  // 1. Pull remote-only or newer remote boards into local IndexedDB
+  // 1. Pull remote-only, newer remote, or non-empty remote boards when local copy is unexpectedly empty
   for (const [id, remoteDoc] of remoteMap.entries()) {
     const localDoc = localMap.get(id);
-    if (!localDoc || remoteDoc.updatedAt > localDoc.updatedAt + 1000) {
+    const localEmptyWhileRemotePopulated =
+      Boolean(localDoc) &&
+      isBoardContentEmpty(localDoc!.content) &&
+      !isBoardContentEmpty(remoteDoc.content);
+
+    if (
+      !localDoc ||
+      remoteDoc.updatedAt > localDoc.updatedAt + 1000 ||
+      localEmptyWhileRemotePopulated
+    ) {
       await storageRepo.upsertBoardDocument(remoteDoc);
+      localMap.set(id, remoteDoc);
       pulled++;
     }
   }
@@ -425,6 +440,15 @@ export async function syncAllBoardsWithCloud(
     // Avoid polluting an existing cloud account with a fresh empty starter desk from a new device
     if (!remoteDoc && remoteMap.size > 0 && isBoardEmptyStarter(localDoc)) {
       await storageRepo.deleteBoard(id);
+      continue;
+    }
+
+    // Safety guard: never overwrite a populated cloud desk with a completely empty local copy during sync
+    if (
+      remoteDoc &&
+      isBoardContentEmpty(localDoc.content) &&
+      !isBoardContentEmpty(remoteDoc.content)
+    ) {
       continue;
     }
 

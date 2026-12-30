@@ -130,7 +130,15 @@ export class IndexedDbRepository implements StorageRepository {
   }
 
   async saveBoardMeta(meta: BoardMeta): Promise<void> {
-    await db.boards.put({ ...meta, updatedAt: Date.now() });
+    await db.boards.put({
+      ...meta,
+      updatedAt: meta.updatedAt || Date.now(),
+    });
+  }
+
+  async saveBoardCamera(boardId: string, camera: BoardMeta['camera']): Promise<void> {
+    // Save camera position locally without bumping updatedAt (panning/zooming is not a content edit)
+    await db.boards.update(boardId, { camera });
   }
 
   async saveBoardContent(boardId: string, content: BoardContent): Promise<void> {

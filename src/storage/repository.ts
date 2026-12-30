@@ -15,6 +15,7 @@ export interface StorageRepository {
   loadBoard(boardId: string): Promise<BoardDocument | null>;
   createBoard(title: string): Promise<BoardDocument>;
   saveBoardMeta(meta: BoardMeta): Promise<void>;
+  saveBoardCamera(boardId: string, camera: BoardMeta['camera']): Promise<void>;
   saveBoardContent(boardId: string, content: BoardContent): Promise<void>;
   upsertBoardDocument(doc: BoardDocument): Promise<void>;
   deleteBoard(boardId: string): Promise<void>;
